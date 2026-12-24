@@ -26,7 +26,7 @@
 
 ## 安裝
 
-需要 Node.js 22 以上和 Python 3.9 以上。組裝圖和調整尺寸需要 OpenSCAD，切片需要 Bambu Studio。
+需要 Node.js 22 以上和 Python 3.14（用最新修正版）。組裝圖和調整尺寸需要 OpenSCAD，切片需要 Bambu Studio。
 
 ```sh
 npm install
@@ -45,7 +45,7 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 - `public/three.js` 是打包好的 three.js，只含頁面用到的部分。要多用一個 three 功能時，加到 `three-entry.js` 再執行 `npm run build`。
 - 組裝圖的零件位置由伺服器直接讀專案的 OpenSCAD 設計檔，見下面「組裝圖同步」。零件改名或刪除時，頁面會列出缺少的零件。
 - 縮圖由瀏覽器畫一次後存在本機，模型檔更新才重畫。
-- `config.json` 的 `python` 可指定執行 `model-tasks.py` 的 Python（3.9 以上）。
+- `config.json` 的 `python` 可指定執行 `model-tasks.py` 的 Python（3.14，預設 `/opt/homebrew/bin/python3.14`）。
 
 ## 組裝圖同步
 

@@ -23,7 +23,7 @@ export async function site() {
     await writeFile(f, body);
     await utimes(f, t, t);
   };
-  await put("config.json", JSON.stringify({ roots: [{ label: "專案", dir: path.join(dir, "projects"), depth: 1 }], hosts: [], python: process.env.MODELS_PYTHON || "/usr/bin/python3" }));
+  await put("config.json", JSON.stringify({ roots: [{ label: "專案", dir: path.join(dir, "projects"), depth: 1 }], hosts: [], python: process.env.MODELS_PYTHON || "python3.14" }));
   await put("projects/demo/base.stl", box(40, 30, 5));
   await put("projects/demo/lid.stl", box(40, 30, 3, ([x, y, z]) => [x + 1, 2 - z, y + 3]), 90);
   await put("projects/demo/design.scad", design(5));
@@ -49,7 +49,7 @@ export async function site() {
   const stop = async () => { if (server.exitCode === null && !server.killed) { server.kill(); await new Promise((r) => server.once("exit", r)); } };
   return { dir, url, put, stop, log: () => log,
     // The command the AIs use.
-    tasks: (...args) => execFileSync(process.env.MODELS_PYTHON || "/usr/bin/python3", [path.join(import.meta.dirname, "..", "model-tasks.py"), ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, MODEL_TASKS_FILE: path.join(dir, "tasks.jsonl"), MODELS_PRINTLOG: path.join(dir, "printlog"), MODELS_MARKS: path.join(dir, "marks") } }),
+    tasks: (...args) => execFileSync(process.env.MODELS_PYTHON || "python3.14", [path.join(import.meta.dirname, "..", "model-tasks.py"), ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, MODEL_TASKS_FILE: path.join(dir, "tasks.jsonl"), MODELS_PRINTLOG: path.join(dir, "printlog"), MODELS_MARKS: path.join(dir, "marks") } }),
     models: async () => (await fetch(url + "/api/models")).json(),
     async close() { await stop(); await rm(dir, { recursive: true, force: true }); } };
 }

@@ -26,7 +26,7 @@ This is a personal tool, developed and run on macOS. The page starts in Traditio
 
 ## Install
 
-You need Node.js 22 or later and Python 3.9 or later. Assemblies and dimension changes need OpenSCAD. Slicing needs Bambu Studio.
+You need Node.js 22 or later and Python 3.14 (latest patch release). Assemblies and dimension changes need OpenSCAD. Slicing needs Bambu Studio.
 
 ```sh
 npm install
@@ -45,7 +45,7 @@ npm start                            # port 8795 by default; change it with MODE
 - `public/three.js` is a bundled three.js with only the parts the page uses. To use another three feature, add it to `three-entry.js` and run `npm run build`.
 - The server reads part positions for assemblies straight from the project's OpenSCAD designs; see "Assembly sync" below. If a part is renamed or deleted, the page lists what is missing.
 - The browser draws each thumbnail once and stores it locally. It is redrawn only when the model file changes.
-- `python` in `config.json` sets the Python (3.9 or later) that runs `model-tasks.py`.
+- `python` in `config.json` sets the Python (3.14, default `/opt/homebrew/bin/python3.14`) that runs `model-tasks.py`.
 
 ## Assembly sync
 

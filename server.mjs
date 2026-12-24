@@ -22,7 +22,7 @@ const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), "public")
 const NAMES = path.join(PUBLIC, "..", "names.json");
 const TASKS = process.env.MODEL_TASKS_FILE || path.join(PUBLIC, "..", "tasks.jsonl"); // written by model-tasks.py
 // depth: 1 = <root>/<project>/..., 2 = <root>/<project>/<worktree>/...
-const { roots: ROOTS, hosts, python = "/usr/bin/python3", openscad = "/opt/homebrew/bin/openscad", lumina: LUMINA } = JSON.parse(await readFile(process.env.MODELS_CONFIG || path.join(PUBLIC, "..", "config.json"), "utf8"));
+const { roots: ROOTS, hosts, python = "/opt/homebrew/bin/python3.14", openscad = "/opt/homebrew/bin/openscad", lumina: LUMINA } = JSON.parse(await readFile(process.env.MODELS_CONFIG || path.join(PUBLIC, "..", "config.json"), "utf8"));
 const SKIP = new Set(["archive", "node_modules", "venv", "__pycache__", "site-packages", "Library"]);
 const HOSTS = new Set([...hosts, `127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 const ORIGINS = new Set([...hosts.map((h) => `https://${h}`), `http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);

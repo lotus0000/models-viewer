@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env python3.14
 """Shared task list for 3D model work. Shown top right on the page.
 
   model-tasks list [--all]                      open tasks (--all: finished ones too)

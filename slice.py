@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env python3.14
 """Slice an STL with Bambu Studio's official profiles, for the page's print info and download.
 
   slice.py model.stl --out DIR [--filament 'Generic PETG'] [--copies 4] [--walls 3] [--bottoms 4] [--infill 15]

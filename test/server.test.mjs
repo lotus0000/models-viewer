@@ -142,7 +142,7 @@ test("marks are saved with their pictures as a task the AIs can read", async () 
   assert.equal((await fetch(`${s.url}/api/marks/${id}-2.jpg`)).headers.get("content-type"), "image/jpeg");
   assert.equal((await fetch(`${s.url}/api/marks/${id}-3.jpg`)).status, 404);
   assert.equal((await (await fetch(`${s.url}/api/marks/${id}.json`)).json()).marks[1].line.length, 3);
-  const tool = (...a) => execFileSync("/usr/bin/python3", [new URL("../model-tasks.py", import.meta.url).pathname, ...a], { encoding: "utf8", env: { ...process.env, MODEL_TASKS_FILE: s.dir + "/tasks.jsonl", MODELS_MARKS: s.dir + "/marks", MODELS_PRINTLOG: s.dir + "/printlog" } });
+  const tool = (...a) => execFileSync(process.env.MODELS_PYTHON || "python3.14", [new URL("../model-tasks.py", import.meta.url).pathname, ...a], { encoding: "utf8", env: { ...process.env, MODEL_TASKS_FILE: s.dir + "/tasks.jsonl", MODELS_MARKS: s.dir + "/marks", MODELS_PRINTLOG: s.dir + "/printlog" } });
   const said = tool("show", String(task));
   assert.match(said, /1\. base \(10, 12\.5, 5\)，表面朝 \+Z，這裡厚 5，圖 1/);
   assert.match(said, /2\. base 畫線圈出 X 1~8、Y 2~9、Z 5~5/);
