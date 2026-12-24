@@ -4,6 +4,7 @@
 <link rel="modulepreload" href="/three.js">
 <link rel="modulepreload" href="/base.js">
 <link rel="modulepreload" href="/settings.js">
+<link rel="modulepreload" href="/twist.js">
 <link rel="modulepreload" href="/app.js">
 <link rel="preload" as="fetch" href="/api/models" crossorigin>
 <link rel="preload" as="fetch" href="/api/tasks" crossorigin>
@@ -23,8 +24,8 @@ summary::before{content:"";width:6px;height:6px;margin:0 3px;border:solid var(--
 details[open]>summary::before{transform:rotate(45deg)}
 
 /* one look for every ordinary button and field */
-#refresh,#settingsbtn,#info button,#info a,#info select,#taskbtn,#taskhead button,#taskpanel form button,dialog button,#notice button,#cut button,#views button,#marker button,#seeing button,.marked button{padding:7px 12px;background:var(--raise);border:1px solid var(--edge);border-radius:var(--r);text-decoration:none;color:inherit;font-size:13px;line-height:1.4}
-#refresh:hover,#settingsbtn:hover,#info button:hover,#info a:hover,#taskbtn:hover,#taskhead button:hover,dialog button:hover,#cut button:hover,#views button:hover,#marker button:hover,#seeing button:hover,.marked button:hover{border-color:var(--muted)}
+#refresh,#settingsbtn,#info button,#info a,#info select,#taskbtn,#taskhead button,#taskpanel form button,dialog button,#notice button,#cut button,#views button,#marker button,#seeing button,#twister button,.marked button{padding:7px 12px;background:var(--raise);border:1px solid var(--edge);border-radius:var(--r);text-decoration:none;color:inherit;font-size:13px;line-height:1.4}
+#refresh:hover,#settingsbtn:hover,#info button:hover,#info a:hover,#taskbtn:hover,#taskhead button:hover,dialog button:hover,#cut button:hover,#views button:hover,#marker button:hover,#seeing button:hover,#twister button:hover,.marked button:hover{border-color:var(--muted)}
 #info a.main,#taskpanel form button,dialog form button,#marksave{background:var(--fill);border-color:#3b79b3;color:#fff}
 button:disabled{opacity:.6}
 #q,#taskpanel :is(textarea,input,select),dialog :is(textarea,input,select){width:100%;padding:8px 10px;background:var(--bg);border:1px solid var(--edge);border-radius:var(--r)}
@@ -51,7 +52,7 @@ summary span{flex:1}summary em{font-style:normal;font-weight:400;font-size:12.5p
 
 /* middle: model */
 main{position:relative;min-width:0;min-height:0;overflow:hidden}
-canvas{display:block;touch-action:none}:is(.measuring,.marking) canvas{cursor:crosshair}#overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+canvas{display:block;touch-action:none}:is(.measuring,.marking) canvas{cursor:crosshair}.twisting canvas{cursor:grab}.twisting canvas:active{cursor:grabbing}#overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 
 /* details: a card over the model, or a column on a wide window; it opens where its closed title is */
 #info{position:absolute;z-index:2;left:314px;top:14px;width:320px;max-width:calc(100vw - 440px);max-height:calc(100dvh - 100px);overflow:auto;overflow-wrap:anywhere;padding:10px 14px;background:var(--panel);border:1px solid var(--line);border-radius:var(--card);box-shadow:var(--shadow)}
@@ -93,7 +94,7 @@ body.details #info{position:static;width:auto;max-width:none;max-height:none;pad
 
 /* tools under the model */
 #dock{position:absolute;left:12px;right:12px;bottom:16px;display:flex;flex-direction:column;align-items:center;gap:10px;pointer-events:none}#dock>*{pointer-events:auto;max-width:100%}
-#bar,#views,#colors,#cut,#readout,#notice,#marker,#seeing{display:flex;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:var(--card);box-shadow:var(--shadow)}
+#bar,#views,#colors,#cut,#readout,#notice,#marker,#seeing,#twister{display:flex;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:var(--card);box-shadow:var(--shadow)}
 #bar{gap:2px;padding:5px}
 #bar button{display:flex;align-items:center;gap:7px;padding:8px 14px;background:none;border:0;border-radius:var(--r);white-space:nowrap}#bar button:hover{background:var(--raise)}
 #bar [aria-expanded=true]{background:var(--raise)}#dock button[aria-pressed=true]:not([data-color]){background:var(--fill)}
@@ -109,6 +110,7 @@ body.details #info{position:static;width:auto;max-width:none;max-height:none;pad
 #marker{width:380px;flex-direction:column;align-items:stretch;gap:8px;padding:10px}#marker div,#seeing div{display:flex;align-items:center;gap:6px}
 #marker textarea{flex:1;min-width:0;padding:8px 10px;background:var(--bg);border:1px solid var(--edge);border-radius:var(--r);resize:none}
 #markhint{flex:1;min-width:0}#marker button{flex:none}#marker output{color:#ffb4a8}#marker output:empty{display:none}
+#twister{width:380px;flex-direction:column;align-items:stretch;gap:6px;padding:10px 12px}#twister div{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px}#twister button{padding:5px 10px}#twister label{display:grid;grid-template-columns:4.5em 1fr 6.2em;align-items:center;gap:8px}#twister output{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}#twister small{color:#ffb4a8}#twister small:empty{display:none}
 #seeing{width:380px;flex-direction:column;align-items:stretch;gap:8px;padding:10px 12px}#seeing span{max-height:4.5em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}#seeing div{flex-wrap:wrap}#seeing div button:last-child{margin-left:auto}
 .marked{display:flex;align-items:center;gap:10px;margin-top:6px}.marked img{display:block;width:120px;height:84px;object-fit:cover;border-radius:var(--r)}
 
@@ -153,7 +155,8 @@ aside{border:0;border-top:1px solid var(--line)}h1{display:none}aside header{pad
 <div id="colors" role="group" aria-label="模型顏色" hidden></div>
 <div id="views" role="group" aria-label="視角" hidden><button data-v="iso" title="快速鍵 1">斜角</button><button data-v="top" title="快速鍵 2">上面</button><button data-v="bottom" title="快速鍵 3">下面</button><button data-v="front" title="快速鍵 4">正面</button><button data-v="side" title="快速鍵 5">側面</button></div>
 <div id="seeing" role="group" aria-label="任務的標記" hidden></div>
+<div id="twister" role="group" aria-label="扭動" hidden></div>
 <form id="marker" aria-label="標記" hidden><div><button type="button" id="markpoint">點位置</button><button type="button" id="markline">畫線</button><small id="markhint" role="status"></small><button type="button" id="markundo">復原</button></div>
 <div><textarea id="marktext" rows="2" required maxlength="4000" aria-label="要 AI 做什麼" placeholder="要 AI 做什麼？例如：1 太薄，2 加圓角"></textarea><button id="marksave">存成任務</button></div><output></output></form>
-<div id="bar"><button id="viewbtn" aria-expanded="false" aria-controls="views">視角</button><button id="measure" title="快速鍵 M" aria-pressed="false">量尺寸</button><button id="mark" title="快速鍵 N" aria-pressed="false">標記</button><button id="section" title="快速鍵 S" aria-pressed="false" aria-controls="cut">剖面</button><button id="apart" title="快速鍵 A" aria-pressed="false" hidden>拆開</button><button id="colorbtn" aria-expanded="false" aria-controls="colors"><i></i>顏色</button></div></div></main><div id="info" role="status"></div><dialog id="prints" aria-label="列印紀錄"></dialog><dialog id="settings" aria-label="設定"></dialog>
+<div id="bar"><button id="viewbtn" aria-expanded="false" aria-controls="views">視角</button><button id="measure" title="快速鍵 M" aria-pressed="false">量尺寸</button><button id="mark" title="快速鍵 N" aria-pressed="false">標記</button><button id="section" title="快速鍵 S" aria-pressed="false" aria-controls="cut">剖面</button><button id="apart" title="快速鍵 A" aria-pressed="false" hidden>拆開</button><button id="pose" title="快速鍵 P" hidden>姿勢</button><button id="twist" title="快速鍵 T" aria-pressed="false" aria-controls="twister" hidden>扭動</button><button id="colorbtn" aria-expanded="false" aria-controls="colors"><i></i>顏色</button></div></div></main><div id="info" role="status"></div><dialog id="prints" aria-label="列印紀錄"></dialog><dialog id="settings" aria-label="設定"></dialog>
 <script type="module" src="/app.js"></script></html>

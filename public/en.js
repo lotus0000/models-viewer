@@ -5,7 +5,8 @@ export const words = {
   "剖面位置": "Section position", "左右": "Left–right", "前後": "Front–back", "上下": "Up–down", "換邊": "Flip", "模型顏色": "Model colour",
   "視角": "Views", "斜角": "Angled", "上面": "Top", "下面": "Bottom", "正面": "Front", "側面": "Side", "任務的標記": "Marks of the task",
   "標記": "Mark", "點位置": "Point", "畫線": "Draw", "復原": "Undo", "要 AI 做什麼": "What should the AI do", "要 AI 做什麼？例如：1 太薄，2 加圓角": "E.g. 1 too thin, 2 rounder", "存成任務": "Save as task",
-  "量尺寸": "Measure", "剖面": "Section", "拆開": "Explode", "顏色": "Colour", "列印紀錄": "Print records", "快速鍵 {key}": "Shortcut {key}",
+  "量尺寸": "Measure", "剖面": "Section", "拆開": "Explode", "姿勢": "Pose", "姿勢：{name}": "Pose: {name}", "自訂": "custom", "扭動": "Twist", "拖曳零件，它的關節就會跟著轉": "Drag a part and its joint turns with it", "轉回原位": "Reset", "（到底）": " (end)", "身體": "Body",
+  "{a}碰到{b}，實物轉不到這裡": "{a} runs into {b}; the real one cannot turn this far", "（還有 {n} 處）": " (and {n} more {n|place|places})", "顏色": "Colour", "列印紀錄": "Print records", "快速鍵 {key}": "Shortcut {key}",
   // settings
   "關閉": "Close", "語言": "Language", "尺寸單位": "Units", "公釐 mm": "Millimetres (mm)", "公分 cm": "Centimetres (cm)", "公尺 m": "Metres (m)",
   "層高和「調整尺寸」固定用 mm，和切片軟體、設計檔一致。": "Layer height and “Adjust size” always use mm, like slicers and the design files.",
@@ -20,7 +21,7 @@ export const words = {
   "下載列印檔": "Download print file", "下載切片檔": "Download sliced file", "下載舊切片檔": "Download old sliced file", "（{n} 件）": " ({n} {n|copy|copies})", "下載 STL": "Download STL",
   "長": "Length", "寬": "Width", "高": "Height", "載入 {name}…": "Loading {name}…", "打不開 {name}：{why}": "Could not open {name}: {why}", "{n} 種耗材": "{n} {n|filament|filaments}", "換色 {n} 次": "{n} colour {n|change|changes}",
   "這件作品沒有 3D 預覽，只顯示圖片": "This work has no 3D preview, only a picture", "列印步驟": "Print steps", "打開這個零件": "Open this part", "點畫面上的零件看名稱，點下面的按鈕打開零件": "Click a part in the view for its name, or a button below to open it",
-  "按「拆開」看零件怎麼接，點零件看名稱和在第幾盤": "Press Explode to see how the parts join. Click a part for its name and plate.",
+  "按「拆開」看零件怎麼接，點零件看名稱和在第幾盤": "Press Explode to see how the parts join. Click a part for its name and plate.", "按「扭動」再拖零件，關節會跟著轉；按「姿勢」換成擺好的姿勢": "Press Twist and drag a part to turn its joint. Pose shows ready-made poses.",
   "缺少 {n} 種零件：{names}": "{n} {n|part is|parts are} missing: {names}", "、": ", ", "試印件": "Test prints", "舊版": "Old versions", "組裝圖": "Assembly",
   // errors
   "檔案已更新或不存在，請按「更新」": "The file changed or is gone. Press Refresh.", "伺服器錯誤 {n}": "Server error {n}", "伺服器錯誤": "Server error", "模型是空的": "The model is empty", "檔案已不存在，請重新整理": "The file is gone. Reload the page.", "預覽檔格式不對": "The preview file is not in the right format",

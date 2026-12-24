@@ -6,7 +6,7 @@
 
 A self-hosted web viewer for 3D printing models. Browse the STL files in your own projects from a browser, with a task list shared between you and your AI agents.
 
-- View models: rotate, measure, cut sections, see assemblies, compare versions.
+- View models: rotate, measure, cut sections, see assemblies, compare versions. Figures with joints can be moved by hand.
 - Mark points or draw lines on a model and save them as a task, so AI agents know what to change.
 - Get ready to print: see slicing info, download files, adjust dimensions on the page, record print results.
 - Use it in Traditional Chinese or English, with sizes in mm, cm or m.
@@ -59,7 +59,7 @@ npm start                            # port 8795 by default; change it with MODE
 
 - Press 「標記」 (mark) and click the model, or switch to 「畫線」 (draw) to circle an area. Write what should be done and save it as a task. One task holds up to 12 marks. Marking also works on sections and assemblies, together or apart.
 - Each mark records the part, the position (in the model file's own coordinates, mm), the direction of the surface and the thickness, with a picture of the view, one for each angle.
-- AI agents read the positions and picture paths with `model-tasks show <number>`. On the page, 「在模型上看」 (show on the model) in a task returns to the angle, section and exploded state it was marked in. If the model has changed since, the page warns that positions may be off.
+- AI agents read the positions and picture paths with `model-tasks show <number>`. On the page, 「在模型上看」 (show on the model) in a task returns to the angle, section, exploded state and pose it was marked in. If the model has changed since, the page warns that positions may be off.
 - Unsaved marks survive switching models, but not reloading the page. You cannot mark a version comparison; the page returns to the current model first.
 - Data is in `marks/` (not in git). `MODELS_MARKS` changes the location, for tests.
 
@@ -86,7 +86,7 @@ npm start                            # port 8795 by default; change it with MODE
 
 ## Shortcuts
 
-↑↓ change model, 1–5 views, 0 default view, M measure, N mark, S section, A explode, R refresh, / search. Double-click a part in an assembly to open it; double-click anywhere else to return to the default view.
+↑↓ change model, 1–5 views, 0 default view, M measure, N mark, S section, A explode, P pose, T twist, R refresh, / search. Double-click a part in an assembly to open it; double-click anywhere else to return to the default view.
 
 ## Which tasks are shown
 
@@ -113,6 +113,10 @@ Restart after changing `server.mjs`, `mesh.mjs`, `layouts.mjs` or `tune.mjs`. Ch
 - The `.json` uses `title: "手辦"` (figure), `figure: true`, `source`, `series` (which figure; entries with the same one share a folder inside 「手辦」), `label`, `note`, `colors` `steps` (print steps, one per line), `plates` (`name` and `seconds` of each plate; shows the progress list) and `view` (how it opens, such as `above`). Colours come from the GLB and do not follow the page's colour setting. If the GLB has no normals, the page computes them.
 - Ticks in the progress list are in `printlog/plates.json`, by the 3MF's sha256. A new 3MF starts from zero; if its plates are the same, change the key to the new sha256 before restarting.
 - To let a figure be taken apart, give the GLB one mesh per part: `name` is shown when the part is clicked, and `extras.apart` is how far it moves, `[x, y, z]` in mm with Z up.
+- A figure with joints has `joints` (and `poses`) in the outermost `extras` of its GLB. The 「扭動」 (twist) and 「姿勢」 (pose) buttons show only then:
+  - `joints`: `{ "Left thigh": { "on": "the joint it hangs on", "at": [x, y, z], "turns": [{ "name": "Swing", "axis": [1, 0, 0], "min": -45, "max": 45 }] } }`. Without `on` it hangs on the body. `turns` go from the outermost to the innermost, in degrees; `min` and `max` should be what the real thing can do. A ball has `"round": true`: its first two turns share one round limit.
+  - `poses`: `{ "Walking": { "turned": { "Left thigh": [20] }, "body": [12 numbers] } }`. `body` places the body with a 3×4 matrix written row by row, and may be left out.
+  - Each mesh names its joint in `extras.joint`, or follows the body without it. Parts with `"still": true`, such as a base, do not move.
 - When you replace only the GLB, set `at` in the `.json` to the current time (milliseconds) and restart, so browsers download it again.
 
 ## Print records and refreshing
@@ -120,9 +124,10 @@ Restart after changing `server.mjs`, `mesh.mjs`, `layouts.mjs` or `tune.mjs`. Ch
 - Records are in `printlog/log.json`, with photos in the same folder (not in git). Photos are shrunk and stripped of their location before upload. AI agents read the records with `model-tasks prints`, and `model-tasks list` also shows models whose latest print was not usable. `MODELS_PRINTLOG` changes the location, for tests.
 - The page does not refresh itself. Press 「更新」 (refresh) beside the search box to fetch the models, tasks and current model again. 「新」 (new) and 「有新版」 (new version) mark versions this browser has not opened yet.
 
-## Measuring, sections and version comparison
+## Measuring, twisting, sections and version comparison
 
 - Sizes on the page are in cm unless changed in the settings (the model files are in mm).
+- Twisting: drag a part to turn its joint until it reaches its end, or use the sliders. Parts that run into each other turn red with a warning, because the real ones cannot get there. Parts of neighbouring joints are made to touch and are not checked. The sums are in `public/twist.js`.
 - Measuring: click two points for the distance. Points snap to nearby corners and section edges. The first point shows the thickness there.
 - Sections: the cut is filled by drawing the inner side of the shell, so models must be watertight.
 - Versions: the server checks the STL files every 5 minutes and whenever the list loads. If the content changed, it saves a compressed copy in `versions/` (not in git). Versions marked 「從 git 重做」 (rebuilt from git) were exported again from an old commit and are not the original files. `MODELS_VERSIONS` changes the location, for tests.

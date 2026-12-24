@@ -384,7 +384,7 @@ async function sendCached(req, res, type, key, version, load, quality = 5) {
 // English names of models and sliders, from "en" in names.json and tune.json.
 const english = async () => Object.assign({}, ...(await Promise.all([NAMES, TUNE].map(async (f) => JSON.parse(await readFile(f, "utf8"))))).flat().map((x) => x.en));
 // Page files refer to each other by content (?v=...), so browsers keep them until they really change.
-const ASSETS = { "three.js": [], "compare.js": [], "en.js": [], "base.js": ["en.js"], "settings.js": ["base.js"], "app.js": ["three.js", "compare.js", "base.js", "settings.js"], "index.html": ["three.js", "base.js", "settings.js", "app.js"] };
+const ASSETS = { "three.js": [], "compare.js": [], "en.js": [], "base.js": ["en.js"], "settings.js": ["base.js"], "twist.js": [], "app.js": ["three.js", "compare.js", "base.js", "settings.js", "twist.js"], "index.html": ["three.js", "base.js", "settings.js", "twist.js", "app.js"] };
 let assets = null;
 async function asset(name) {
   const files = Object.keys(ASSETS), tag = (await Promise.all(files.map((f) => stat(path.join(PUBLIC, f))))).map((s) => `${s.size}:${s.mtimeMs}`).join();
@@ -524,7 +524,8 @@ async function addMarks(body) {
   const photos = jpegs(shots);
   if (!photos) return "圖片格式不正確";
   const place = (a) => Array.isArray(a) && a.length === 3 && a.every((n) => typeof n === "number" && Math.abs(n) < 1e6);
-  const whole = (n, end) => Number.isInteger(n) && n >= 0 && n < end;
+  const whole = (n, end) => Number.isInteger(n) && n >= 0 && n < end, numbers = (a, most) => Array.isArray(a) && a.length <= most && a.every((n) => typeof n === "number" && Math.abs(n) < 1e6);
+  const twisted = ({ turned, body }) => Object.keys(turned || {}).length <= 100 && Object.entries(turned || {}).every(([name, a]) => name.length <= 40 && numbers(a, 3)) && (!body || (numbers(body, 12) && body.length === 12));
   if (given.some((m) => !index.has(m?.id) && !pictures.has(m?.id))) await scan();
   const marks = [], models = new Set();
   let project;
@@ -533,11 +534,11 @@ async function addMarks(body) {
     if (!hit) return "找不到這個模型，請按「更新」";
     if (!place(m.at) || !place(m.normal) || !place([m.thick, 0, 0]) || !/^[0-9a-f]{32}$/.test(m.v) || !whole(m.piece, 10000) || !whole(m.shot, shots.length)
       || (m.line && !(Array.isArray(m.line) && m.line.length <= 100 && m.line.every(place)))
-      || !place(v?.eye) || !place(v.target) || !(v.aspect > 0 && v.aspect < 100) || (c && !(whole(c.axis, 3) && c.at >= 0 && c.at <= 1))) return "標記格式不正確";
+      || !place(v?.eye) || (v.own && !twisted(v.own)) || !place(v.target) || !(v.aspect > 0 && v.aspect < 100) || (c && !(whole(c.axis, 3) && c.at >= 0 && c.at <= 1))) return "標記格式不正確";
     project ??= hit.info.title;
     if (hit.info.stem) models.add(hit.info.stem);
     marks.push({ id: m.id, part: hit.info.stem || hit.info.label, file: hit.info.file, v: m.v, piece: m.piece, at: m.at, normal: m.normal, thick: m.thick, inside: Boolean(m.inside), line: m.line || null, shot: m.shot,
-      view: { eye: v.eye, target: v.target, aspect: v.aspect, apart: Boolean(v.apart), cut: c ? { axis: c.axis, at: c.at, flip: Boolean(c.flip) } : null } });
+      view: { eye: v.eye, target: v.target, aspect: v.aspect, apart: Boolean(v.apart), ...(v.pose && { pose: String(v.pose).slice(0, 40) }), ...(v.own && { own: { turned: v.own.turned || {}, ...(v.own.body && { body: v.own.body }) } }), cut: c ? { axis: c.axis, at: c.at, flip: Boolean(c.flip) } : null } });
   }
   const id = randomBytes(8).toString("hex"), files = photos.map((_, i) => `${id}-${i + 1}.jpg`), [first] = text.split("\n");
   await mkdir(MARKS, { recursive: true });

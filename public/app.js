@@ -1,6 +1,7 @@
 import * as THREE from "/three.js";
 import { el, lang, learn, len, said, sized, store, t, translate, unit, when } from "/base.js";
 import { openSettings, reopenSettings } from "/settings.js";
+import { crossing, ends, follow, meant, places, put as putAt, within } from "/twist.js";
 
 const $ = (s) => document.querySelector(s);
 translate(document.body);
@@ -26,7 +27,7 @@ const drawNow = () => { cancelAnimationFrame(due); due = 0; renderer.render(scen
 const draw = () => { due ||= requestAnimationFrame(drawNow); };
 controls.addEventListener("change", draw);
 // How much of the space around the model fits in the narrower direction of the picture.
-const reach = () => { const half = THREE.MathUtils.degToRad(camera.fov) / 2; return Math.sin(Math.min(half, Math.atan(Math.tan(half) * camera.aspect))); };
+const slope = () => Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2), reach = (free = 1) => Math.sin(Math.atan(slope() * Math.min(free, camera.aspect)));
 new ResizeObserver(() => {
   const { clientWidth: w, clientHeight: h } = main;
   if (!w || !h) return;
@@ -41,12 +42,19 @@ new ResizeObserver(() => {
 const VIEWS = { iso: [1, -1.3, 0.9], top: [0, -0.001, 1], front: [0, -1, 0], side: [1, 0, 0], bottom: [0, -0.001, -1], figure: [1, -0.6, 0.35], above: [0, -0.22, 1] };
 const firstView = (m) => (m && Object.hasOwn(VIEWS, m.view) ? m.view : m?.figure ? "figure" : m?.picture ? "top" : "iso");
 function fit(direction) {
+  const covered = twisting ? Math.min(0.4, 190 / main.clientHeight) : 0; // by the sliders
   controls.target.set(0, 0, 0);
-  camera.position.copy(direction).setLength((radius / reach()) * 1.1);
+  camera.position.copy(direction).setLength((radius / reach(1 - covered)) * 1.1);
   camera.near = radius / 100;
   camera.far = radius * 100;
   camera.updateProjectionMatrix();
   controls.update();
+  if (covered) { // the model goes in the middle of what is left
+    const down = new THREE.Vector3(0, -covered * camera.position.length() * slope(), 0).applyQuaternion(camera.quaternion);
+    controls.target.add(down);
+    camera.position.add(down);
+    controls.update();
+  }
   camera.updateMatrixWorld(); // a click may come before the next drawing
   draw();
 }
@@ -245,7 +253,8 @@ async function loadPicture(m) {
     return new { 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array }[a.componentType](b.slice(a.byteOffset || 0).buffer, 0, n);
   };
   // A figure has a mesh for each part (its name, and in `extras.apart` how far it moves, in mm with Z up), with one shape per colour.
-  return Promise.all(doc.meshes.flatMap((mesh) => mesh.primitives.map(async (p) => {
+  // A figure with joints also has them, and a few poses, in the file's own `extras`; `extras.joint` of a part is the one it hangs on. See twist.js.
+  const all = await Promise.all(doc.meshes.flatMap((mesh) => mesh.primitives.map(async (p) => {
     const g = new THREE.BufferGeometry(), pbr = doc.materials[p.material].pbrMetallicRoughness;
     const turned = (i, scale) => { const s = read(i), o = new Float32Array(s.length); for (let k = 0; k < s.length; k += 3) { o[k] = s[k] * scale; o[k + 1] = -s[k + 2] * scale; o[k + 2] = s[k + 1] * scale; } return new THREE.BufferAttribute(o, 3); };
     g.setAttribute("position", turned(p.attributes.POSITION, 1000));
@@ -258,13 +267,15 @@ async function loadPicture(m) {
     return { geometry, part: mesh.extras?.apart && mesh, map: image && await texture(new Blob([bytes(doc.bufferViews[image.bufferView])], { type: image.mimeType })),
       color: pbr.baseColorFactor && "#" + new THREE.Color(...pbr.baseColorFactor.slice(0, 3)).getHexString() };
   })));
+  return Object.assign(all, { rig: doc.extras?.joints && { poses: {}, turned: {}, ...doc.extras } });
 }
 // One group for a single model or a whole assembly.
 const ALONE = [{ at: [0, 0, 0], rot: [1, 0, 0, 0, 1, 0, 0, 0, 1], apart: [0, 0, 0] }];
 async function build(m) {
   if (m.picture) {
-    const group = new THREE.Group();
-    for (const { geometry, map, part, color: own } of await loadPicture(m)) {
+    const group = new THREE.Group(), pieces = await loadPicture(m);
+    group.userData.rig = pieces.rig;
+    for (const { geometry, map, part, color: own } of pieces) {
       const x = solid(geometry, { kind: 0, place: { ...ALONE[0], ...part?.extras }, part, model: m, fixed: own || "#ffffff" });
       if (map) x.material.map = map;
       group.add(x);
@@ -286,10 +297,15 @@ async function build(m) {
   arrange(group, false);
   return group;
 }
-// Put the parts together or apart, centre the result, and return its size.
+// Put the parts together or apart, centre the result, and return its size. Together, a figure with joints stands the way they are turned.
 function arrange(group, apart) {
   group.position.set(0, 0, 0);
-  for (const x of group.children) x.position.set(...x.userData.place.at.map((v, i) => v + (apart ? x.userData.place.apart[i] : 0)));
+  const { rig } = group.userData;
+  for (const x of group.children) {
+    if (rig) x.quaternion.identity();
+    x.position.set(...x.userData.place.at.map((v, i) => v + (apart ? x.userData.place.apart[i] : 0)));
+  }
+  if (rig && !apart) pose(group);
   group.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(group), size = box.getSize(new THREE.Vector3());
   box.getCenter(group.position).negate();
@@ -298,6 +314,13 @@ function arrange(group, apart) {
   group.userData.size = size;
   return size;
 }
+function pose({ children, userData: { rig } }) {
+  rig.at = places(rig.joints, rig.turned, rig.body);
+  for (const x of children) {
+    const { joint = "", still } = x.userData.part.extras;
+    if (!still) new THREE.Matrix4().set(...rig.at[joint], 0, 0, 0, 1).decompose(x.position, x.quaternion, x.scale);
+  }
+}
 function dispose(group) {
   group.traverse((x) => { x.geometry?.dispose(); x.material?.map?.dispose(); x.material?.dispose(); });
 }
@@ -305,14 +328,112 @@ function dispose(group) {
 const apartBtn = $("#apart");
 const isApart = () => apartBtn.getAttribute("aria-pressed") === "true";
 apartBtn.onclick = () => { if (shown) setApart(!isApart()); };
-function setApart(apart) {
+function setApart(apart, name = "", own) {
   apartBtn.setAttribute("aria-pressed", apart);
+  const { rig } = shown.userData;
+  if (rig) Object.assign(rig, { body: undefined, turned: {} }, structuredClone(own || rig.poses[name]));
+  if (apart && twisting) setTwisting(false);
   arrange(shown, apart);
   radius = shown.userData.radius;
   clearPoints();
   applyCut();
-  fit(camera.position.clone());
+  fit(camera.position.clone().sub(controls.target));
+  namePose(own ? OWN : name);
 }
+
+// A figure with joints goes through its poses, and back to how it was made.
+const poseBtn = $("#pose"), OWN = "own"; // turned by hand
+function namePose(name) {
+  poseBtn.value = name;
+  poseBtn.textContent = name ? t("姿勢：{name}", { name: name === OWN ? t("自訂") : said(name) }) : t("姿勢");
+  if (twisting) showJoint();
+}
+poseBtn.onclick = () => {
+  if (!shown) return;
+  const all = ["", ...Object.keys(shown.userData.rig.poses)];
+  setApart(false, all[(all.indexOf(poseBtn.value) + 1) % all.length]);
+};
+
+// Twist: drag a part and its joint turns with it, as far as it really can. The sliders do the same, one for each way the joint turns.
+const twistBtn = $("#twist"), twister = $("#twister");
+let twisting = false, joint = "", grabbed = null, bumped = [];
+function setTwisting(on) {
+  twisting = on;
+  if (on) {
+    if (measuring) setMeasuring(false);
+    if (marking) setMarking(false);
+    if (picked) choose(null);
+    if (isApart()) setApart(false);
+    makeRoom();
+  }
+  joint = "";
+  twistBtn.setAttribute("aria-pressed", on);
+  main.classList.toggle("twisting", on);
+  twister.hidden = !on;
+  showJoint();
+}
+twistBtn.onclick = () => { setTwisting(!twisting); fit(camera.position.clone().sub(controls.target)); };
+function showJoint() {
+  const rig = shown?.userData.rig, on = twisting && rig;
+  bumped = on ? crossing(rig.joints, rig.at, shown.children.filter((x) => !x.userData.part.extras.still).map((x) => {
+    if (!x.geometry.boundingBox) x.geometry.computeBoundingBox();
+    const { min, max } = x.geometry.boundingBox;
+    return { joint: x.userData.part.extras.joint || "", points: x.geometry.attributes.position.array, low: min.toArray(), high: max.toArray() };
+  })) : [];
+  if (rig) for (const x of shown.children) {
+    const name = x.userData.part.extras.joint || "", still = x.userData.part.extras.still;
+    x.material.emissive.set(!still && bumped.some((b) => b.includes(name)) ? 0x8a1500 : on && joint && name === joint ? 0x7a5200 : 0);
+  }
+  if (!on) return draw();
+  const own = rig.joints[joint] || { turns: [] }, { turns } = own, now = turns.map((_, i) => rig.turned[joint]?.[i] || 0), end = ends(own, now);
+  if (twister.dataset.joint !== joint || !twister.firstChild) { // the sliders stay while one is held
+    twister.dataset.joint = joint;
+    twister.replaceChildren(el("div", {}, el("strong", { textContent: joint ? said(joint) : t("拖曳零件，它的關節就會跟著轉") }), ...(joint ? [el("button", { type: "button", textContent: t("轉回原位"), onclick: () => turnTo(turns.map(() => 0)) })] : [])),
+      ...turns.map((x) => el("label", {}, said(x.name), el("input", { type: "range", min: x.min, max: x.max, step: 0.5, oninput: () => turnTo([...twister.querySelectorAll("input")].map((i) => Number(i.value))) }), el("output"))), el("small", { role: "status" }));
+  }
+  twister.querySelectorAll("label").forEach((l, i) => {
+    l.querySelector("input").value = now[i];
+    l.querySelector("output").textContent = `${Math.round(now[i])}°` + (end[i] ? t("（到底）") : "");
+  });
+  const [a, b] = bumped[0] || [];
+  twister.lastChild.textContent = !bumped.length ? "" : t("{a}碰到{b}，實物轉不到這裡", { a: said(a) || t("身體"), b: said(b) || t("身體") }) + (bumped.length > 1 ? t("（還有 {n} 處）", { n: bumped.length - 1 }) : "");
+  draw();
+}
+function turnTo(angles) {
+  const { rig } = shown.userData;
+  rig.turned[joint] = within(rig.joints[joint], angles);
+  pose(shown);
+  shown.updateMatrixWorld(true);
+  if (cut.on) applyCut();
+  namePose(OWN);
+}
+main.addEventListener("pointerdown", (e) => { // before the camera's own controls, which move the view when no joint is grabbed
+  if (!twisting || e.target !== renderer.domElement) return;
+  const u = e.isPrimary && !e.button && !e.ctrlKey && !e.metaKey && !e.shiftKey && under(e), name = u && u.mesh.userData.part.extras.joint;
+  grabbed = name ? { spot: u.mesh.worldToLocal(u.point.clone()).toArray(), angles: within(shown.userData.rig.joints[name], shown.userData.rig.turned[name] || []), from: [e.clientX, e.clientY] } : null; // a second finger moves the view
+  controls.enableRotate = !grabbed;
+  if (!name || name === joint) return;
+  joint = name;
+  showJoint();
+}, true);
+renderer.domElement.addEventListener("pointermove", (e) => {
+  if (!grabbed || !e.isPrimary) return;
+  if (grabbed.from && Math.hypot(e.clientX - grabbed.from[0], e.clientY - grabbed.from[1]) < 4) return; // a click only picks the joint
+  grabbed.from = null;
+  const { rig } = shown.userData, box = renderer.domElement.getBoundingClientRect();
+  const seen = (angles) => {
+    const p = shown.localToWorld(new THREE.Vector3(...putAt(places(rig.joints, { ...rig.turned, [joint]: angles }, rig.body)[joint], grabbed.spot))).project(camera);
+    return [((p.x + 1) / 2) * box.width + box.left, ((1 - p.y) / 2) * box.height + box.top];
+  };
+  const own = rig.joints[joint], to = [e.clientX, e.clientY];
+  grabbed.turns ||= meant(own, grabbed.angles, seen, to);
+  turnTo(follow(own, grabbed.angles, seen, to, grabbed.turns));
+});
+for (const type of ["pointerup", "pointercancel"]) renderer.domElement.addEventListener(type, () => {
+  if (!grabbed) return;
+  grabbed = null;
+  controls.enableRotate = true;
+});
 
 // Clicking (not dragging) a part of an assembly shows which one it is.
 let pressed = null;
@@ -336,7 +457,7 @@ renderer.domElement.addEventListener("pointermove", (e) => { if (stroke && e.isP
 renderer.domElement.addEventListener("pointercancel", () => { stroke = null; draw(); });
 renderer.domElement.addEventListener("pointerup", (e) => {
   if (stroke && e.isPrimary) return endStroke();
-  if (!pressed || !shown || Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) > 5) return;
+  if (!pressed || !shown || twisting || Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) > 5) return;
   if (measuring) return addPoint(probe(e));
   if (marking) return e.button === 0 && !tracing ? addMark(under(e)) : undefined;
   if (!apartBtn.hidden) choose(probe(e)?.mesh || null);
@@ -345,7 +466,7 @@ renderer.domElement.addEventListener("pointerup", (e) => {
 // Double click: a part of an assembly opens, anything else puts the view back.
 const resetView = () => { if (shown) view(firstView(openModel)); };
 renderer.domElement.addEventListener("dblclick", (e) => {
-  if (measuring || marking || !shown) return;
+  if (measuring || marking || twisting || !shown) return;
   const part = shown.userData.assembly && probe(e)?.mesh;
   if (part) open(part.userData.model); else resetView();
 });
@@ -439,6 +560,7 @@ function setMeasuring(on) {
   $("#measure").setAttribute("aria-pressed", on);
   main.classList.toggle("measuring", on);
   if (on && marking) setMarking(false);
+  if (on && twisting) setTwisting(false);
   if (on && picked) choose(null);
   if (on) makeRoom();
   clearPoints();
@@ -493,6 +615,7 @@ function probe(e) {
 function put(group) {
   if (shown) { scene.remove(shown); dispose(shown); }
   picked = null;
+  if (twisting) setTwisting(false);
   shown = group;
   if (group) {
     radius = group.userData.radius;
@@ -649,13 +772,14 @@ async function open(m) {
   const title = info.querySelector("summary strong"); // the card keeps its size while the next model loads
   (title || info).textContent = t("載入 {name}…", { name: said(m.label) });
   info.classList.toggle("busy", Boolean(title));
-  apartBtn.hidden = true;
+  apartBtn.hidden = poseBtn.hidden = twistBtn.hidden = true;
   // A picture alone has no real size, so there is nothing to measure or cut.
   const flat = m.picture === "png";
   $("#measure").hidden = $("#section").hidden = flat;
   main.classList.toggle("fixed", Boolean(m.picture)); // pictures and figures have their own colours
   if (flat) { setMeasuring(false); cut.on = false; }
   apartBtn.setAttribute("aria-pressed", false);
+  namePose("");
   try {
     const group = await build(m); // the previous model stays on screen until this one is ready
     if (mine !== token) return dispose(group);
@@ -666,6 +790,7 @@ async function open(m) {
     color = shownColor(m);
     paint();
     apartBtn.hidden = !m.parts && !group.children[0].userData.part;
+    poseBtn.hidden = twistBtn.hidden = !group.userData.rig;
     showInfo(m);
     markSeen(m);
     view(firstView(m));
@@ -685,7 +810,7 @@ function pictureInfo(m) {
   const lines = [...(s ? [line(`${t("列印約 {time}", { time: time(s) })} · ${s.grams.toFixed(0)} g ${s.filament} · ${s.printer} · ${s.plate}`)] : []), ...(facts.length ? [line(facts.join(" · "))] : []),
     ...(m.picture === "png" ? [line(t("這件作品沒有 3D 預覽，只顯示圖片"))] : [])];
   return [...(m.colors.length ? [colors] : []), ...(lines.length ? [el("div", { className: "facts" }, ...lines)] : []),
-    ...(m.note ? [line(m.note)] : []), ...(apartBtn.hidden ? [] : [line(t("按「拆開」看零件怎麼接，點零件看名稱和在第幾盤"))]), actions(m), ...platesInfo(m),
+    ...(m.note ? [line(m.note)] : []), ...(apartBtn.hidden ? [] : [line(t("按「拆開」看零件怎麼接，點零件看名稱和在第幾盤"))]), ...(twistBtn.hidden ? [] : [line(t("按「扭動」再拖零件，關節會跟著轉；按「姿勢」換成擺好的姿勢"))]), actions(m), ...platesInfo(m),
     ...(m.steps?.length ? [el("details", { className: "steps", open: true, ontoggle: (e) => e.stopPropagation() }, el("summary", { textContent: t("列印步驟") }), el("ol", {}, ...m.steps.map((step) => el("li", { textContent: step }))))] : [])];
 }
 // Plates of a big print, ticked off one by one. Kept on the server, so phone and computer agree.
@@ -1087,7 +1212,7 @@ function draft() {
 }
 const hundredths = (v) => v.toArray().map((n) => Math.round(n * 100) / 100);
 const onFile = (u) => hundredths(u.mesh.worldToLocal(u.point.clone()));
-const viewNow = () => ({ eye: hundredths(camera.position), target: hundredths(controls.target), aspect: Math.round(camera.aspect * 100) / 100, apart: isApart(),
+const viewNow = () => ({ eye: hundredths(camera.position), target: hundredths(controls.target), aspect: Math.round(camera.aspect * 100) / 100, apart: isApart(), pose: poseBtn.value === OWN ? "" : poseBtn.value, ...(poseBtn.value === OWN && { own: { turned: shown.userData.rig.turned, body: shown.userData.rig.body } }),
   cut: cut.on ? { axis: cut.axis, at: cut.at, flip: cut.flip } : null });
 function addMark(u, line) {
   if (!u) return;
@@ -1191,6 +1316,7 @@ function setMarking(on) {
   if (on && !shown) return;
   if (on && shown.userData.compared) return open(openModel).then(() => { if (shown && !shown.userData.compared) setMarking(true); }); // mark the real model, not a comparison
   if (on && measuring) setMeasuring(false);
+  if (on && twisting) setTwisting(false);
   marking = on;
   stroke = null;
   if (on) {
@@ -1262,7 +1388,7 @@ async function seeMarks(id) {
 }
 function stopSeeing() { seeing = null; $("#seeing").hidden = true; draw(); }
 function lookAt(v) {
-  if (!apartBtn.hidden && v.apart !== isApart()) setApart(v.apart);
+  if (!apartBtn.hidden && (v.apart !== isApart() || v.own || (v.pose || "") !== poseBtn.value)) setApart(v.apart, v.pose, v.own);
   changeCut({ on: Boolean(v.cut), ...v.cut });
   $("#cutat").value = cut.at * 1000;
   // A narrower window than the one it was marked in stands further back.
@@ -1348,7 +1474,7 @@ function step(by) {
   if (next) { next.click(); next.scrollIntoView({ block: "nearest" }); }
 }
 const press = (id) => () => { const b = $(id); if (!b.hidden) b.click(); };
-const KEYS = { ArrowDown: () => step(1), ArrowUp: () => step(-1), "/": () => q.focus(), 0: resetView, m: press("#measure"), n: press("#mark"), s: press("#section"), a: press("#apart"), r: press("#refresh"),
+const KEYS = { ArrowDown: () => step(1), ArrowUp: () => step(-1), "/": () => q.focus(), 0: resetView, m: press("#measure"), n: press("#mark"), s: press("#section"), a: press("#apart"), p: press("#pose"), t: press("#twist"), r: press("#refresh"),
   ...Object.fromEntries(["iso", "top", "bottom", "front", "side"].map((v, i) => [i + 1, () => { if (shown) view(v); }])) };
 addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || $("dialog[open]")) return;

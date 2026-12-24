@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { readLayout } from "../layouts.mjs";
 import { pack, wholeStl } from "../mesh.mjs";
 import { area, split, volume } from "../public/compare.js";
+import { crossing, ends, follow, meant, places, put, within } from "../public/twist.js";
 import { box } from "./site.mjs";
 
 const HERE = path.join(import.meta.dirname, "..");
@@ -82,4 +83,47 @@ test("every Chinese text on the page and from the server has English", async () 
   const holes = (s) => [...new Set([...s.matchAll(/\{(\w+)/g)].map((m) => m[1]))].sort().join();
   for (const [k, v] of [...Object.entries(words), ...Object.entries(server)]) if (holes(k) !== holes(v) || zh.test(v)) missing.push("wrong: " + k);
   assert.deepEqual(missing, []);
+});
+const TURN = { name: "x", axis: [0, 0, 1], min: -90, max: 90 }, near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-9) || assert.fail(`${a} is not ${b}`);
+test("a joint carries everything that hangs on it", () => {
+  const joints = { hand: { on: "arm", at: [20, 0, 0], turns: [TURN] }, arm: { at: [10, 0, 0], turns: [TURN] } };
+  const at = places(joints, { arm: [90], hand: [-90] });
+  near(put(at.arm, [20, 0, 0]), [10, 10, 0]);
+  near(put(at.hand, [30, 0, 0]), [20, 10, 0]);
+  near(put(places(joints, {}, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -4]).hand, [30, 0, 0]), [30, 0, -4]); // the body stands lower
+  near(put(at[""], [1, 2, 3]), [1, 2, 3]);
+});
+test("a joint stops at its limits", () => {
+  const lean = [{ ...TURN, min: -14, max: 10 }, { ...TURN, min: -14, max: 14 }, TURN];
+  assert.deepEqual(within({ turns: lean }, [30, -30, 5]), [10, -14, 5]);
+  const [a, b, c] = within({ turns: lean, round: true }, [30, 30, 5]); // leaning both ways at once shares one limit
+  assert.ok(Math.abs(Math.hypot(a / 10, b / 14) - 1) < 1e-9 && a > 0 && b > 0 && c === 5);
+  assert.deepEqual(within({ turns: lean }, []), [0, 0, 0]);
+  assert.deepEqual([ends({ turns: lean }, [10, 0, -90]), ends({ turns: lean, round: true }, [a, b, c]), ends({ turns: lean, round: true }, [5, 5, 0])], [[true, false, true], [true, true, false], [false, false, false]]);
+});
+test("a joint turns until the grabbed spot is under the pointer", () => {
+  const arm = { at: [0, 0, 0], turns: [TURN] }, seen = (joint, spot) => (a) => put(places({ joint }, { joint: a }).joint, spot).slice(0, 2);
+  assert.ok(Math.abs(follow(arm, [0], seen(arm, [100, 0, 0]), [60, 80])[0] - 53.1) < 0.2);
+  assert.deepEqual(follow(arm, [0], seen(arm, [100, 0, 0]), [-90, 40]), [90]); // as far as it goes
+  assert.deepEqual(follow(arm, [30], seen(arm, [100, 0, 0]), [86.6, 50]), [30]);
+  // Two turns: the first one is at its end, so the second does the rest. Only the turns asked for move.
+  const two = { at: [0, 0, 0], turns: [{ ...TURN, max: 10 }, TURN] }, spot = seen(two, [100, 0, 0]);
+  assert.deepEqual(follow(two, [0, 0], spot, [50, 86.6]).map(Math.round), [10, 50]);
+  assert.deepEqual(follow(two, [0, 5], spot, [50, 86.6], [0]).map(Math.round), [10, 5]);
+});
+test("a drag moves the turn that goes that way, a ball leans and turns as it is pushed", () => {
+  // Seen from the front: y is depth, z is up. The spot hangs below and beside the joint, like a thigh from a hip.
+  const out = { name: "out", axis: [0, 1, 0], min: -90, max: 90 }, swing = { name: "swing", axis: [1, 0, 0], min: -90, max: 90 }, hip = { at: [0, 0, 0], turns: [out, swing] };
+  const from = (way) => (a) => { const [x, y, z] = put(places({ hip }, { hip: a }).hip, [20, 0, -20]); return way === "front" ? [x, -z] : [y, -z]; };
+  assert.deepEqual(meant(hip, [0, 0], from("front"), [60, 20]), [0]);
+  assert.deepEqual(meant(hip, [0, 0], from("side"), [40, 20]), [1]);
+  assert.deepEqual(meant({ ...hip, round: true }, [0, 0], from("side"), [40, 20]), [0, 1]);
+});
+test("parts that run into each other are found, neighbours are not", () => {
+  const joints = { arm: { at: [0, 0, 0], turns: [TURN] }, hand: { on: "arm", at: [10, 0, 0], turns: [TURN] }, leg: { at: [0, 30, 0], turns: [TURN] } };
+  const block = (joint, x, y) => { const { positions } = unpack(pack(Buffer.from(box(10, 10, 10)))); return { joint, points: positions.map((v, i) => v + [x, y, 0.5 * y][i % 3]), low: [x, y, 0.5 * y], high: [x + 10, y + 10, 0.5 * y + 10] }; };
+  const parts = [block("arm", 0, 1), block("hand", 5, 2), block("leg", -11, 9)], hit = (turned) => crossing(joints, places(joints, turned), parts);
+  assert.deepEqual(hit({}), []); // the arm and the hand overlap, as a joint does
+  assert.deepEqual(hit({ arm: [90] }), [["arm", "leg"], ["hand", "leg"]]);
+  assert.deepEqual(hit({ arm: [90], leg: [90] }), []);
 });

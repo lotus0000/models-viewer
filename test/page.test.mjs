@@ -210,13 +210,14 @@ test("a figure keeps its own colours", { skip }, async () => {
   await shows("高 1.00 cm");
 });
 test("a figure comes apart, and a click names the part in all its colours", { skip }, async () => {
-  // Two boxes of 20 mm next to each other; the right one has two colours and moves 30 mm away.
+  // Two boxes of 20 mm next to each other; the right one has two colours and moves 30 mm away. It hangs on a joint at its back left edge.
   const corner = (x, z) => [[x, z, 0], [x + 0.02, z, 0], [x + 0.02, z, 0.02], [x, z, 0.02]].flat(), quad = (x) => new Float32Array([...corner(x, 0), ...corner(x, 0.01)]);
   const order = new Uint32Array([0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6]), bin = Buffer.concat([quad(0), quad(0.02), order].map((a) => Buffer.from(a.buffer)));
   const shape = (points, material) => ({ attributes: { POSITION: points }, indices: 2, material });
-  let json = JSON.stringify({ accessors: [0, 1].map((i) => ({ bufferView: i, componentType: 5126, count: 8, type: "VEC3" })).concat({ bufferView: 2, componentType: 5125, count: 12, type: "SCALAR" }),
+  const joints = { 右臂: { at: [20, 0, 0], turns: [{ name: "左右擺", axis: [0, 0, 1], min: -30, max: 90 }] } }, poses = { 走路: { turned: { 右臂: [90] } } };
+  let json = JSON.stringify({ extras: { joints, poses }, accessors: [0, 1].map((i) => ({ bufferView: i, componentType: 5126, count: 8, type: "VEC3" })).concat({ bufferView: 2, componentType: 5125, count: 12, type: "SCALAR" }),
     bufferViews: [[0, 96], [96, 96], [192, 48]].map(([byteOffset, byteLength]) => ({ byteOffset, byteLength })), materials: [[1, 0, 0, 1], [0, 0, 1, 1]].map((baseColorFactor) => ({ pbrMetallicRoughness: { baseColorFactor } })),
-    meshes: [{ name: "左塊 · 第 1 盤", extras: { apart: [0, 0, 0] }, primitives: [shape(0, 0)] }, { name: "右塊 · 第 2 盤", extras: { apart: [30, 0, 0] }, primitives: [shape(1, 0), shape(1, 1)] }] });
+    meshes: [{ name: "左塊 · 第 1 盤", extras: { apart: [0, 0, 0] }, primitives: [shape(0, 0)] }, { name: "右塊 · 第 2 盤", extras: { apart: [30, 0, 0], joint: "右臂" }, primitives: [shape(1, 0), shape(1, 1)] }] });
   json += " ".repeat((4 - (Buffer.byteLength(json) % 4)) % 4);
   const chunk = Buffer.from(json), word = (...n) => Buffer.from(new Uint32Array(n).buffer), base = "versions/prints/" + "c".repeat(64);
   await s.put(base + ".glb", Buffer.concat([word(0x46546c67, 2, 28 + chunk.length + bin.length, chunk.length, 0x4e4f534a), chunk, word(bin.length, 0x4e4942), bin]));
@@ -234,6 +235,9 @@ test("a figure comes apart, and a click names the part in all its colours", { sk
   await page.evaluate(() => [...document.querySelectorAll("#list summary")].find((x) => x.textContent === "Dino set1").click());
   assert.match(await page.$eval("#info", (e) => e.textContent), /長 4\.00 × 寬 2\.00 × 高 1\.00 cm/);
   assert.equal(await page.$eval("#apart", (b) => b.hidden), false);
+  await page.click("#twist"); // works before a pose was chosen
+  assert.equal(await text("#twister strong"), "拖曳零件，它的關節就會跟著轉");
+  await page.click("#twist");
   const names = async () => { // what clicks along the middle of the picture say
     const { x, y, width, height } = await (await page.$("canvas")).boundingBox(), said = new Set();
     for (let i = 1; i < 12; i++) { await page.mouse.click(x + (width * i) / 12, y + height / 2); await settle(30); said.add(await page.$eval("#info summary i", (e) => e.textContent)); }
@@ -261,9 +265,75 @@ test("a figure comes apart, and a click names the part in all its colours", { sk
   assert.ok((await names()).has("｜右塊 · 第 2 盤"));
   await page.click("#apart");
   assert.equal(await pressed("#apart"), "false");
+  // A figure with joints goes through its poses and back. Taking it apart starts from the first one.
+  assert.equal(await text("#pose"), "姿勢");
+  await page.click("#pose");
+  assert.equal(await text("#pose"), "姿勢：走路");
+  await settle();
+  assert.notEqual(await shot(), before);
+  await page.click("#apart");
+  assert.equal(await text("#pose"), "姿勢");
+  await page.click("#pose");
+  assert.deepEqual([await pressed("#apart"), await text("#pose")], ["false", "姿勢：走路"]);
+  await page.click("#pose");
+  assert.equal(await text("#pose"), "姿勢");
+  // Dragging a part turns its joint, seen from above around the middle of the back edge.
+  await page.click("[data-v=top]");
+  await page.click("#twist");
+  assert.deepEqual([await pressed("#twist"), await text("#twister")], ["true", "拖曳零件，它的關節就會跟著轉"]);
+  await settle();
+  const { x, y, width, height } = await (await page.$("canvas")).boundingBox(), mm = (Math.min(width, height) * 0.79) / 40, middle = [x + width / 2, y + (height - 190) / 2], still = await shot(); // the sliders take 190 pixels
+  const drag = async (...way) => { await page.mouse.move(...way[0]); await page.mouse.down(); for (const p of way.slice(1)) await page.mouse.move(...p, { steps: 4 }); await page.mouse.up(); await settle(); };
+  const at = (right, back) => [middle[0] + right * mm, middle[1] - back * mm], angle = () => text("#twister output");
+  await page.mouse.click(...at(10, 0));
+  assert.deepEqual([await text("#twister strong"), await angle(), await text("#pose")], ["右臂", "0°", "姿勢"]); // a click only picks it
+  await drag(at(10, 0), at(18, 10));
+  const half = parseInt(await angle());
+  assert.ok(half > 38 && half < 52, `turned ${half}°`);
+  assert.equal(await text("#pose"), "姿勢：自訂");
+  await drag(at(-15, 18), at(-10, 24)); // beside the model: the view turns, the joint stays
+  assert.equal(parseInt(await angle()), half);
+  const slide = (to) => page.$eval("#twister input", (i, v) => { i.value = v; i.dispatchEvent(new Event("input")); }, to);
+  await slide(200);
+  assert.equal(await angle(), "90°（到底）");
+  await page.click("#twister button");
+  assert.equal(await angle(), "0°");
+  await page.click("#pose"); // the first press puts a figure turned by hand back
+  assert.equal(await text("#pose"), "姿勢");
+  await page.click("#twist");
+  assert.deepEqual([await pressed("#twist"), await page.$eval("#twister", (e) => e.hidden)], ["false", true]);
+  await page.click("[data-v=top]");
+  await page.click("#twist");
+  await settle();
+  assert.equal(await shot(), still);
+  await page.click("#measure"); // one way to use the pointer at a time
+  assert.deepEqual([await pressed("#twist"), await pressed("#measure")], ["false", "true"]);
+  await page.click("#measure");
+  await page.click("#twist");
+  await page.click("#apart");
+  assert.deepEqual([await pressed("#twist"), await pressed("#apart")], ["false", "true"]);
+  await page.click("#apart");
+  // A mark on a figure turned by hand brings it back the way it was.
+  await page.click("#twist");
+  await page.mouse.click(...at(10, 0));
+  await slide(40);
+  await page.click("#mark");
+  await page.click("#markpoint");
+  await page.mouse.click(...at(10, 6));
+  await page.type("#marktext", "這裡加圓角");
+  await page.click("#marksave");
+  await until(() => document.querySelector("#marker").hidden);
+  await page.click("#pose");
+  await until(() => [...document.querySelectorAll("#tasks button")].some((b) => b.textContent === "在模型上看"));
+  await page.evaluate(() => [...document.querySelectorAll("#tasks button")].find((b) => b.textContent === "在模型上看").click());
+  await until(() => document.querySelector("#pose").textContent === "姿勢：自訂");
+  await page.click("#twist");
+  await page.mouse.click(...at(10, 6));
+  assert.equal(await angle(), "40°");
+  await page.click("#twist");
   await page.evaluate(() => [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith("小恐龍")).click());
   await shows("手辦｜小恐龍");
-  assert.equal(await page.$eval("#apart", (b) => b.hidden), true); // one piece: nothing to take apart
+  assert.deepEqual(await page.$$eval("#apart, #pose, #twist", (l) => l.map((b) => b.hidden)), [true, true, true]); // one piece: nothing to take apart or move
   await choose("組裝圖");
   await shows("高 1.00 cm");
 });

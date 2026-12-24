@@ -128,10 +128,10 @@ test("marks are saved with their pictures as a task the AIs can read", async () 
   const m = await base(), shot = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(200)]).toString("base64");
   const view = { eye: [50, -60, 40], target: [0, 0, 0], aspect: 1.5, apart: false, cut: { axis: 2, at: 0.5, flip: false } };
   const mark = { id: m.id, v: m.v, piece: 0, at: [10, 12.5, 5], normal: [0, 0, 1], thick: 5, inside: false, line: null, shot: 0, view };
-  const good = { open: m.id, text: "1 太薄\n2 要加圓角", marks: [mark, { ...mark, line: [[1, 2, 5], [8, 2, 5], [8, 9, 5]], shot: 1 }], shots: [shot, shot] };
+  const good = { open: m.id, text: "1 太薄\n2 要加圓角", marks: [mark, { ...mark, line: [[1, 2, 5], [8, 2, 5], [8, 9, 5]], shot: 1, view: { ...mark.view, own: { turned: { arm: [10, -5] }, other: "x" } } }], shots: [shot, shot] };
   assert.equal((await post("/api/marks", good, { origin: "https://evil.example" })).status, 403);
   for (const bad of [{ text: " " }, { marks: [] }, { marks: Array(13).fill(mark) }, { shots: ["bm90IGEgcGhvdG8="] }, { marks: [{ ...mark, id: "0".repeat(16) }] }, { marks: [{ ...mark, id: "__proto__" }] }, { marks: [null] },
-    { marks: [{ ...mark, at: [1, 2] }] }, { marks: [{ ...mark, at: [1, 2, "3"] }] }, { marks: [{ ...mark, shot: 2 }] }, { marks: [{ ...mark, view: null }] }, { marks: [{ ...mark, line: [[1]] }] }, { marks: [{ ...mark, v: "../x" }] }]) {
+    { marks: [{ ...mark, at: [1, 2] }] }, { marks: [{ ...mark, at: [1, 2, "3"] }] }, { marks: [{ ...mark, shot: 2 }] }, { marks: [{ ...mark, view: null }] }, ...[{ turned: { arm: ["1"] } }, { turned: { arm: [1, 2, 3, 4] } }, { turned: { ["x".repeat(41)]: [1] } }, { turned: { arm: 5 } }, { body: [1, 2] }].map((own) => ({ marks: [{ ...mark, view: { ...mark.view, own } }] })), { marks: [{ ...mark, line: [[1]] }] }, { marks: [{ ...mark, v: "../x" }] }]) {
     assert.equal((await post("/api/marks", { ...good, shots: [shot], ...bad })).status, 400, JSON.stringify(bad).slice(0, 80));
   }
   assert.deepEqual(await readdir(s.dir + "/marks").catch(() => []), []); // nothing refused is kept
@@ -141,7 +141,9 @@ test("marks are saved with their pictures as a task the AIs can read", async () 
   assert.deepEqual([t.title, t.project, t.models, t.status], ["1 太薄", "demo", ["base"], "todo"]);
   assert.equal((await fetch(`${s.url}/api/marks/${id}-2.jpg`)).headers.get("content-type"), "image/jpeg");
   assert.equal((await fetch(`${s.url}/api/marks/${id}-3.jpg`)).status, 404);
-  assert.equal((await (await fetch(`${s.url}/api/marks/${id}.json`)).json()).marks[1].line.length, 3);
+  const kept = (await (await fetch(`${s.url}/api/marks/${id}.json`)).json()).marks;
+  assert.equal(kept[1].line.length, 3);
+  assert.deepEqual([kept[0].view.own, kept[1].view.own], [undefined, { turned: { arm: [10, -5] } }]); // a figure turned by hand
   const tool = (...a) => execFileSync(process.env.MODELS_PYTHON || "python3.14", [new URL("../model-tasks.py", import.meta.url).pathname, ...a], { encoding: "utf8", env: { ...process.env, MODEL_TASKS_FILE: s.dir + "/tasks.jsonl", MODELS_MARKS: s.dir + "/marks", MODELS_PRINTLOG: s.dir + "/printlog" } });
   const said = tool("show", String(task));
   assert.match(said, /1\. base \(10, 12\.5, 5\)，表面朝 \+Z，這裡厚 5，圖 1/);
