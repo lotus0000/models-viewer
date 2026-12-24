@@ -1,0 +1,17 @@
+{
+  "roots": [
+    {
+      "label": "Projects",
+      "dir": "/path/to/projects",
+      "depth": 1
+    },
+    {
+      "label": "Worktrees",
+      "dir": "/path/to/worktrees",
+      "depth": 2
+    }
+  ],
+  "hosts": [
+    "models.example.com"
+  ]
+}

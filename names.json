@@ -1,0 +1,19 @@
+[
+  { "project": "gaming-drawer-organizer", "path": "^desk-cable-panel/", "title": "桌面擋線板", "items": [
+    ["panel_left", "面板 左"], ["panel_center", "面板 中"], ["panel_right", "面板 右"],
+    ["splice", "面板連接條"], ["bracket", "桌邊夾具"], ["pressure_pad", "夾具壓腳"],
+    ["clamp_coupon", "夾具試印", "test"] ] },
+  { "project": "gaming-drawer-organizer", "path": "", "title": "手把抽屜收納", "items": [
+    ["dualsense_contour_168", "DualSense 托架"], ["switch_pro_contour_168", "Switch Pro 托架"],
+    ["switch2_pro_contour_168", "Switch 2 Pro 托架"], ["xbox_contour_168", "Xbox 托架"],
+    ["portal_contour_left", "Portal 托架 左"], ["portal_contour_right", "Portal 托架 右"],
+    ["connector", "托架連接鍵"],
+    ["connector_test_020", "連接鍵試印 間隙 0.20", "test"], ["connector_test_030", "連接鍵試印 間隙 0.30", "test"],
+    ["connector_test_040", "連接鍵試印 間隙 0.40", "test"],
+    ["dualsense_contour_preview", "DualSense 輪廓預覽", "old"],
+    ["dualsense", "DualSense 骨架（勿印）", "old"], ["switch_pro", "Switch Pro 骨架（勿印）", "old"],
+    ["switch2_pro", "Switch 2 Pro 骨架（勿印）", "old"], ["xbox", "Xbox 骨架（勿印）", "old"],
+    ["portal_left", "Portal 骨架 左（勿印）", "old"], ["portal_right", "Portal 骨架 右（勿印）", "old"] ] },
+  { "project": "Lumina-Layers", "path": "", "title": "Lumina 色卡盒", "items": [
+    ["swatch_box_body", "盒身"], ["swatch_box_lid", "盒蓋"] ] }
+]

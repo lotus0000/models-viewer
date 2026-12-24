@@ -1,0 +1,24 @@
+# models-viewer
+
+models.noidea.work 的原始碼：唯讀的 STL 檢視網頁，附 AI 共用任務清單。
+
+- `server.mjs`：只聽本機的 Node 伺服器，掃描 `config.json` 裡的資料夾。登入由前面的 Cloudflare Access 負責，不要直接對外開放。
+- `public/`：網頁。旋轉、尺寸、顏色、可收合資料夾、任務面板。
+- `names.json`：檔名對應的中文名稱、資料夾，以及 `test`（試印件）或 `old`（舊版）。
+- `model-tasks.py`：AI 寫入任務用的指令，用法看 `--help`。資料在 `tasks.jsonl`，不進 git。
+
+## 安裝
+
+```sh
+npm install
+cp config.example.json config.json   # 填入模型資料夾和網域
+npm start                            # 預設 port 8795，可用 MODELS_PORT 更改
+```
+
+## 任務顯示規則
+
+- 選模型：顯示指定給該模型的任務，以及同資料夾裡沒有指定模型的任務。
+- 點資料夾：顯示整個資料夾的任務。
+- 「看全部」：顯示所有任務。
+
+正式環境由 LaunchAgent `com.lotus.models-viewer` 執行。改 `server.mjs` 後要重新啟動；改 `public/` 只要重新整理網頁。
