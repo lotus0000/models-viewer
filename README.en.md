@@ -92,6 +92,8 @@ npm start                            # port 8795 by default; change it with MODE
 - Model selected: tasks for that model, plus tasks in the same folder that name no model.
 - Folder clicked: all tasks in the folder.
 - 「看全部」 (show all): every task.
+- A figure's tasks name it with `--model <series>`.
+- 「還不能印」 (don't print yet): `model-tasks log <number> … --hold '<model>=<reason>'` marks the model in the list and above its download buttons. `--ready <model>`, or finishing the task, takes the mark away.
 
 ## Updating the program
 
@@ -105,7 +107,7 @@ Restart after changing `server.mjs`, `mesh.mjs`, `layouts.mjs` or `tune.mjs`. Ch
 ## Figures
 
 - Stored with the layered colour samples: `versions/prints/<sha256 of the 3MF>` plus `.3mf`, `.glb`, `.png` and `.json`. They are not in git, because other people's work must not be redistributed.
-- The `.json` uses `title: "手辦"` (figure), `figure: true`, `source`, `label`, `note`, `colors` and `steps` (print steps, one per line). Colours come from the GLB and do not follow the page's colour setting. If the GLB has no normals, the page computes them.
+- The `.json` uses `title: "手辦"` (figure), `figure: true`, `source`, `series` (which figure; entries with the same one share a folder inside 「手辦」), `label`, `note`, `colors` and `steps` (print steps, one per line). Colours come from the GLB and do not follow the page's colour setting. If the GLB has no normals, the page computes them.
 - To let a figure be taken apart, give the GLB one mesh per part: `name` is shown when the part is clicked, and `extras.apart` is how far it moves, `[x, y, z]` in mm with Z up.
 - When you replace only the GLB, set `at` in the `.json` to the current time (milliseconds) and restart, so browsers download it again.
 

@@ -34,7 +34,7 @@ export const words = {
   "原本 {size}。{hint}": "Originally {size}. {hint}", "下載調整後的 STL": "Download adjusted STL", "回到原本": "Back to original", "調整尺寸": "Adjust size", "套用上次的數字": "Use the last numbers",
   "還沒有舊版可比較，之後有更新會自動保留": "No earlier version to compare yet. Future changes are kept.", "和舊版比較…": "Compare with an earlier version…", "{time} 的版本": "Version of {time}", "（{note}）": " ({note})", "和舊版比較": "Compare with an earlier version",
   // list
-  "有新版": "Updated", "新": "New", "切片過期": "Slice again", "{n} 件": "{n} {n|part|parts}", "找不到符合的模型": "No models match", "沒有 STL 模型": "There are no STL models",
+  "有新版": "Updated", "新": "New", "切片過期": "Slice again", "還不能印": "Don't print yet", "{n} 件": "{n} {n|part|parts}", "找不到符合的模型": "No models match", "沒有 STL 模型": "There are no STL models",
   "這個模型的檔案已移除或搬走": "This model's file was removed or moved", "這個模型有新版": "This model has a new version", "載入": "Load", "更新中…": "Refreshing…", "已更新": "Refreshed", "更新失敗": "Refresh failed",
   // tasks
   "進行中": "Doing", "待 review": "To review", "待辦": "To do", "完成": "Done", "新增": "Add", "修改": "Change", "備註": "Note", "沒有儲存：{why}": "Not saved: {why}", "寫意見（可留空，只改狀態）": "Comment (may stay empty to change only the status)", "意見": "Comment",

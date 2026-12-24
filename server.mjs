@@ -297,8 +297,8 @@ async function readPrints() {
     const label = own || `疊色 ${new Date(kept.at).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })}`;
     const gcode = path.join(PRINTS, sha + ".gcode.3mf"), cut = await stat(gcode).catch(() => null);
     const slice = cut && await readSlice(gcode, cut);
-    prints.set(sha, { files: { ...(cut && { gcode }), ...(solid && { glb }), png: path.join(PRINTS, sha + ".png"), print: path.join(PRINTS, sha + ".3mf") }, sha, id, name: `${label.replace(/[/:]/g, "-").replace(/\s+/g, " ")}.3mf`, info: {
-      id, title: kept.title || "Lumina 疊色", figure: Boolean(kept.figure), label, kind: "main", order: 0, mtime: kept.at, slices: slice ? [slice] : [], versions: [], source: kept.source || (kept.note ? "Lumina 範例" : "Lumina 下載"), file: kept.name, note: kept.note, steps: kept.steps,
+    prints.set(sha, { files: { ...(cut && { gcode }), ...(solid && { glb }), png: path.join(PRINTS, sha + ".png"), print: path.join(PRINTS, sha + ".3mf") }, sha, id, name: `${[kept.series, label].filter(Boolean).join(" ").replace(/[/:]/g, "-").replace(/\s+/g, " ")}.3mf`, info: {
+      id, title: kept.title || "Lumina 疊色", series: kept.series || undefined, figure: Boolean(kept.figure), label, kind: "main", order: 0, mtime: kept.at, slices: slice ? [slice] : [], versions: [], source: kept.source || (kept.note ? "Lumina 範例" : "Lumina 下載"), file: kept.name, note: kept.note, steps: kept.steps,
       picture: solid ? "glb" : "png", print: true, colors: (kept.colors || []).filter((c) => /^#[0-9a-f]{6}/i.test(c)).map((c) => c.slice(0, 7)), layer: kept.layer,
     } });
   }
@@ -550,8 +550,9 @@ http.createServer(async (req, res) => {
       const tasks = new Map();
       for (const line of text.split("\n")) {
         let e; try { e = JSON.parse(line); } catch { continue; }
-        const t = tasks.get(e.task) || { id: e.task, title: "", project: "", models: [], status: "todo", log: [] };
+        const t = tasks.get(e.task) || { id: e.task, title: "", project: "", models: [], status: "todo", hold: {}, log: [] };
         for (const k of ["title", "project", "models", "status"]) if (e[k]) t[k] = e[k];
+        t.hold = t.status === "done" ? {} : Object.fromEntries(Object.entries({ ...t.hold, ...e.hold }).filter(([, why]) => why));
         t.log.push({ by: e.by, type: e.type, at: e.at, text: e.text, status: e.status, marks: e.marks });
         tasks.set(e.task, t);
       }

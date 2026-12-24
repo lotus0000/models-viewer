@@ -7,8 +7,14 @@
   model-tasks add '<title>' --by Claude --project '手把抽屜收納' [--model dualsense_contour_168] [--status todo|doing|review|done] [--text '...']
   model-tasks log 3 --by Grok --type change|review|note --text '<what you did or found>' [--status ...]
 
---project is the folder name on the page. --model is an STL file name without .stl;
-repeat it for several. The page shows a task only on those models, or on every model in
+  model-tasks log 3 --by Claude --type note --text '...' --hold 'xbox_contour_168=<why, one plain sentence>'
+  model-tasks log 3 --by Claude --type change --text '...' --ready xbox_contour_168
+
+--hold marks a model 「還不能印」 on the page, with the reason above its download buttons.
+--ready takes the mark away again, and so does setting the task to done.
+
+--project is the folder name on the page. --model is an STL file name without .stl,
+or a figure's series, such as Thunderjaw; repeat it for several. The page shows a task only on those models, or on every model in
 the folder when no --model is given. `log` can also set --project and --model.
 
 The owner can mark places on a model. `show` then lists them, in the STL file's own
@@ -32,14 +38,16 @@ def fold(lines):
     for line in lines:
         if not line.strip(): continue
         e = json.loads(line)
-        t = tasks.setdefault(e["task"], {"id": e["task"], "title": "", "project": "", "models": [], "status": "todo", "log": []})
+        t = tasks.setdefault(e["task"], {"id": e["task"], "title": "", "project": "", "models": [], "status": "todo", "hold": {}, "log": []})
         for k in ("title", "project", "models", "status"):
             if e.get(k): t[k] = e[k]
+        t["hold"] = {} if t["status"] == "done" else {m: why for m, why in {**t["hold"], **e.get("hold", {})}.items() if why}
         t["log"].append(e)
     return tasks
 
 def show(t, full=False):
     print(f'{t["id"]}. [{t["status"]}] {t["title"]}' + (f'（{t["project"]}{"：" if t["models"] else ""}{"、".join(t["models"])}）' if t["project"] else ""))
+    for m, why in t["hold"].items(): print(f"   還不能印 {m}：{why}")
     for e in t["log"] if full else t["log"][-1:]:
         print(f'   {e["at"][:16]} {e["by"]} {e["type"]}{" → " + e["status"] if e.get("status") else ""}: {e.get("text") or "-"}')
         if e.get("marks"): marks(e["marks"], full)
@@ -82,6 +90,7 @@ def main():
     a.add_argument("--text", default=""); l.add_argument("--text", required=True)
     for c in (a, l):
         c.add_argument("--by", required=True); c.add_argument("--project", default=""); c.add_argument("--model", action="append", default=[]); c.add_argument("--status", choices=STATUS)
+        c.add_argument("--hold", action="append", default=[], metavar="MODEL=WHY"); c.add_argument("--ready", action="append", default=[], metavar="MODEL")
         c.add_argument("--at", help=argparse.SUPPRESS); c.add_argument("--marks", help=argparse.SUPPRESS)
     o = p.parse_args()
     if o.cmd == "prints": return prints(o.model)
@@ -102,8 +111,12 @@ def main():
         if o.marks: e["marks"] = o.marks
         if o.project: e["project"] = o.project
         if o.model: e["models"] = [m.removesuffix(".stl") for m in o.model]
+        hold = {m.strip().removesuffix(".stl"): why.strip() for m, _, why in (h.partition("=") for h in o.hold)}
+        if not all(m and why for m, why in hold.items()): sys.exit("--hold needs MODEL=WHY")
+        hold.update({m.removesuffix(".stl"): "" for m in o.ready})
+        if hold: e["hold"] = hold
         project = o.project or tasks.get(e["task"], {}).get("project", "")
-        known = [x["title"] for x in json.load(open(NAMES, encoding="utf-8"))]
+        known = [x["title"] for x in json.load(open(NAMES, encoding="utf-8"))] + ["手辦"]
         if project not in known:
             print(f'warning: project "{project}" is not a folder on the page, so this shows only under 看全部. Folders: {", ".join(known)}', file=sys.stderr)
         f.write(json.dumps(e, ensure_ascii=False) + "\n"); f.flush()

@@ -74,6 +74,7 @@ canvas{display:block;touch-action:none}:is(.measuring,.marking) canvas{cursor:cr
 .facts{display:grid;gap:3px}.facts small:first-child{font-size:14px;color:var(--text)}
 .inks{display:flex;gap:6px}.inks i{width:20px;height:20px;border-radius:50%;border:1px solid #8a949f}
 .acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}.acts>:is(a,button){text-align:center}.acts>:only-child,.acts>.main,.acts>small,.acts>.main:first-child~button:nth-child(even),.acts:not(:has(.main))>button:nth-child(odd){grid-column:1/-1}
+#info .hold{margin:0;padding:8px 10px;border-left:3px solid var(--warn);border-radius:var(--r);background:var(--raise);font-size:13.5px;overflow-wrap:anywhere}.hold strong{display:block;color:var(--warn)}#info .held a.main{background:none;border-color:var(--edge);color:var(--text)}
 .parts{display:grid;gap:6px}.parts button{text-align:left}#info .parts [aria-current=true],#info .compare [aria-current=true]{border-color:var(--warn);color:var(--warn)}
 #info select{display:block;width:100%}
 .compare{display:flex;flex-wrap:wrap;gap:6px}.compare small{flex-basis:100%}.compare:empty,.tune>div:empty{display:none}

@@ -218,15 +218,20 @@ test("a figure comes apart, and a click names the part in all its colours", { sk
     bufferViews: [[0, 96], [96, 96], [192, 48]].map(([byteOffset, byteLength]) => ({ byteOffset, byteLength })), materials: [[1, 0, 0, 1], [0, 0, 1, 1]].map((baseColorFactor) => ({ pbrMetallicRoughness: { baseColorFactor } })),
     meshes: [{ name: "左塊 · 第 1 盤", extras: { apart: [0, 0, 0] }, primitives: [shape(0, 0)] }, { name: "右塊 · 第 2 盤", extras: { apart: [30, 0, 0] }, primitives: [shape(1, 0), shape(1, 1)] }] });
   json += " ".repeat((4 - (Buffer.byteLength(json) % 4)) % 4);
-  const text = Buffer.from(json), word = (...n) => Buffer.from(new Uint32Array(n).buffer), base = "versions/prints/" + "c".repeat(64);
-  await s.put(base + ".glb", Buffer.concat([word(0x46546c67, 2, 28 + text.length + bin.length, text.length, 0x4e4f534a), text, word(bin.length, 0x4e4942), bin]));
+  const chunk = Buffer.from(json), word = (...n) => Buffer.from(new Uint32Array(n).buffer), base = "versions/prints/" + "c".repeat(64);
+  await s.put(base + ".glb", Buffer.concat([word(0x46546c67, 2, 28 + chunk.length + bin.length, chunk.length, 0x4e4f534a), chunk, word(bin.length, 0x4e4942), bin]));
   await s.put(base + ".3mf", "x");
-  await s.put(base + ".json", JSON.stringify({ name: "h.3mf", at: 1, title: "手辦", figure: true, label: "two blocks", source: "MakerWorld", colors: ["#ff0000", "#0000ff"] }));
+  await s.put(base + ".json", JSON.stringify({ name: "h.3mf", at: 1, title: "手辦", figure: true, series: "Dino set", label: "two blocks", source: "MakerWorld", colors: ["#ff0000", "#0000ff"] }));
   await nextScan();
   await page.click("#refresh");
   await until(() => [...document.querySelectorAll("#list button")].some((b) => b.textContent.startsWith("two blocks")));
   await page.evaluate(() => [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith("two blocks")).click());
-  await shows("手辦｜two blocks");
+  await shows("手辦｜Dino set｜two blocks");
+  // Prints of one figure share a folder inside the figures folder, and so do their tasks.
+  assert.deepEqual(await page.evaluate(() => { const b = [...document.querySelectorAll("#list button")].find((x) => x.textContent.startsWith("two blocks")), inner = b.closest("details"); return [inner, inner.parentElement.closest("details")].map((d) => d.querySelector("summary").textContent); }), ["Dino set1", "手辦2"]);
+  await page.evaluate(() => [...document.querySelectorAll("#list summary")].find((x) => x.textContent === "Dino set1").click());
+  assert.equal(await text("#taskhead strong"), "Dino set");
+  await page.evaluate(() => [...document.querySelectorAll("#list summary")].find((x) => x.textContent === "Dino set1").click());
   assert.match(await page.$eval("#info", (e) => e.textContent), /長 4\.00 × 寬 2\.00 × 高 1\.00 cm/);
   assert.equal(await page.$eval("#apart", (b) => b.hidden), false);
   const names = async () => { // what clicks along the middle of the picture say
@@ -288,6 +293,33 @@ test("the model stays whole when its space gets narrow, and the title stays tidy
   assert.equal(await page.$eval("#taskpanel", (e) => e.hidden), false);
   await page.keyboard.press("Escape");
   assert.equal(await page.$eval("#taskpanel", (e) => e.hidden), true);
+});
+test("a model that should not be printed yet says so, and why", { skip }, async () => {
+  const badge = () => page.evaluate(() => [...document.querySelectorAll("#list button")].filter((b) => b.textContent.includes("還不能印")).map((b) => b.dataset.id));
+  const lid = (await s.models()).models.find((m) => m.stem === "lid" && m.kind === "main").id;
+  await page.evaluate((id) => document.querySelector(`#list button[data-id="${id}"]`).click(), lid);
+  await shows("demo｜lid");
+  assert.deepEqual(await badge(), []);
+  const id = s.tasks("add", "Lid too thin", "--by=Tester", "--project=demo", "--model=lid", "--hold=lid.stl=Measure the box first").match(/task (\d+)/)[1];
+  assert.match(s.tasks("list"), /還不能印 lid：Measure the box first/);
+  await page.click("#refresh");
+  await shows("還不能印Measure the box first");
+  assert.deepEqual(await badge(), [lid]);
+  assert.equal(await page.evaluate(() => { const a = document.querySelector("#info .acts a").getBoundingClientRect(), p = document.querySelector("#info .hold").getBoundingClientRect(); return p.bottom <= a.top; }), true);
+  s.tasks("log", id, "--by=Tester", "--type=change", "--text=measured", "--ready=lid");
+  await until(() => !document.querySelector("#refresh").disabled);
+  await page.click("#refresh");
+  await until(() => !document.querySelector("#info .hold") && !document.querySelector("#list").textContent.includes("還不能印"));
+  // A finished task holds nothing back, even when it is opened again.
+  const hold = async () => (await (await fetch(s.url + "/api/tasks")).json()).find((x) => x.id === Number(id)).hold;
+  s.tasks("log", id, "--by=Tester", "--type=note", "--text=again", "--hold=lid=Wait");
+  assert.deepEqual(await hold(), { lid: "Wait" });
+  s.tasks("log", id, "--by=Tester", "--type=review", "--text=fine", "--status=done");
+  s.tasks("log", id, "--by=Tester", "--type=note", "--text=reopened", "--status=todo");
+  assert.deepEqual(await hold(), {});
+  assert.doesNotMatch(s.tasks("list"), /還不能印/);
+  await choose("組裝圖");
+  await shows("高 1.00 cm");
 });
 test("a print that was taken away leaves the list", { skip }, async () => {
   const { rm } = await import("node:fs/promises"), base = "/versions/prints/" + "b".repeat(64);

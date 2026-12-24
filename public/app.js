@@ -565,7 +565,7 @@ function showInfo(m) {
   const dims = el("div", { className: "dims", hidden: m.picture === "png" }, side(t("長"), s.x), skip(" × "), side(t("寬"), s.y), skip(" × "), side(t("高"), s.z), skip(` ${unit}`));
   for (const b of dims.querySelectorAll("b")) b.dataset.unit = unit;
   const box = el("details", { open: (store.get("infoOpen") ?? (wide ? "1" : "0")) === "1" },
-    el("summary", {}, el("strong", {}, el("small", { textContent: said(m.title) }), gap("｜"), said(m.label), ...(m.kind === "main" ? [] : [gap("｜"), el("span", { textContent: KINDS[m.kind] })]), el("i"))),
+    el("summary", {}, el("strong", {}, el("small", { textContent: [said(m.title), m.series].filter(Boolean).join("｜") }), gap("｜"), said(m.label), ...(m.kind === "main" ? [] : [gap("｜"), el("span", { textContent: KINDS[m.kind] })]), el("i"))),
     el("div", { className: "body" }, dims,
       ...(m.parts ? partInfo(m) : [
         ...(m.picture ? pictureInfo(m) : [...printInfo(m), actions(m), ...tuneInfo(m), ...versionInfo(m)]),
@@ -574,8 +574,17 @@ function showInfo(m) {
   box.ontoggle = () => { store.set("infoOpen", box.open ? "1" : "0"); place(); };
   place();
   info.replaceChildren(box);
+  showHold();
   info.classList.remove("busy");
   info.scrollTop = 0;
+}
+// A task can say that a model should not be printed yet, and why.
+const holdOf = (m) => m?.stem && m.kind !== "old" && tasks.find((x) => x.project === m.title && Object.hasOwn(x.hold, m.stem))?.hold[m.stem];
+function showHold() {
+  const why = holdOf(openModel), acts = info.querySelector(".acts");
+  info.querySelector(".hold")?.remove();
+  acts?.classList.toggle("held", Boolean(why));
+  if (why) acts?.before(el("p", { className: "hold" }, el("strong", { textContent: t("還不能印") }), why));
 }
 async function open(m) {
   const mine = ++token;
@@ -709,6 +718,7 @@ function markSeen(m) {
 function item(m) {
   const last = m.log?.at(-1), tag = (textContent, className) => el("b", { textContent, className });
   const tags = [
+    holdOf(m) && tag(t("還不能印"), "warn"),
     !m.parts && m.kind !== "old" && seen[m.id] !== m.v && tag(seen[m.id] ? t("有新版") : t("新"), "fresh"),
     m.slices?.some((x) => x.stale) && tag(t("切片過期"), "warn"),
     last && tag(RESULTS[last.result], last.result === "good" ? "good" : "warn"),
@@ -720,11 +730,11 @@ function item(m) {
   b.setAttribute("aria-current", m.id === current);
   return b;
 }
-function folder(key, title, count, byDefault, forced, kids) {
-  const d = el("details", { open: forced || (saved[key] ?? byDefault) }, // key: the folder's own title, then maybe /test or /old
+function folder(key, title, count, byDefault, forced, kids, scope) {
+  const d = el("details", { open: forced || (saved[key] ?? byDefault) }, // key: the folder's own title, then maybe /test, /old or /series/name
     el("summary", {}, el("span", { textContent: title }), el("em", { textContent: count })), ...kids);
   d.firstChild.onclick = () => { // runs before the toggle, and only on a real click
-    if (!key.includes("/")) setScope({ title: key });
+    if (scope) setScope(scope);
     if (forced) return;
     saved[key] = !d.open;
     try { localStorage.setItem("folders", JSON.stringify(saved)); } catch { /* storage may be blocked; use defaults */ }
@@ -734,7 +744,7 @@ function folder(key, title, count, byDefault, forced, kids) {
 function render() {
   const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
   const hits = models.filter((m) => {
-    const text = `${m.title} ${said(m.title)} ${m.label} ${said(m.label)} ${KINDS[m.kind]} ${m.file || ""} ${m.source || ""}`.toLowerCase();
+    const text = `${m.title} ${said(m.title)} ${m.series || ""} ${m.label} ${said(m.label)} ${KINDS[m.kind]} ${m.file || ""} ${m.source || ""}`.toLowerCase();
     return words.every((w) => text.includes(w));
   });
   watcher.disconnect();
@@ -743,12 +753,17 @@ function render() {
   list.replaceChildren(...titles.map((title) => {
     const mine = hits.filter((m) => m.title === title);
     const of = (k) => mine.filter((m) => m.kind === k);
-    const kids = of("main").map(item);
+    const count = (ms) => ms.filter((m) => !m.parts).length, here = (ms) => ms.some((m) => m.id === current);
+    const kids = of("main").filter((m) => !m.series).map(item);
+    for (const series of [...new Set(of("main").map((m) => m.series).filter(Boolean))].sort((a, b) => a.localeCompare(b, "zh-TW"))) {
+      const ms = of("main").filter((m) => m.series === series);
+      kids.push(folder(`${title}/series/${series}`, series, count(ms), here(ms), forced, ms.map(item), { title, series, label: series }));
+    }
     for (const k of ["test", "old"]) {
       const ms = of(k);
       if (ms.length) kids.push(folder(`${title}/${k}`, KINDS[k], ms.length, false, forced, ms.map(item)));
     }
-    return folder(title, said(title), mine.filter((m) => !m.parts).length, mine.some((m) => m.id === current), forced, kids);
+    return folder(title, said(title), count(mine), here(mine), forced, kids, { title });
   }));
   if (!hits.length) list.textContent = models.length ? t("找不到符合的模型") : t("沒有 STL 模型");
 }
@@ -763,8 +778,9 @@ const opened = new Set();
 let lastTasks = "", tasks = [], scope = null, showAll = false;
 // scope is the model being viewed, or { title } after clicking a whole folder.
 function setScope(s) { scope = s; showAll = false; renderTasks(); }
+const nameOf = (m) => m.stem || m.series; // what a task calls a model; all prints of a figure share its series
 const inScope = (x) => showAll || !scope ||
-  (x.project === scope.title && (!scope.stem || !x.models.length || x.models.includes(scope.stem)));
+  (x.project === scope.title && (!nameOf(scope) || !x.models.length || x.models.includes(nameOf(scope))));
 function fold(key, title, right, kids) {
   const d = el("details", { open: opened.has(key) }, el("summary", {}, el("span", { textContent: title }), el("em", { textContent: right })), ...kids);
   d.ontoggle = () => { d.open ? opened.add(key) : opened.delete(key); };
@@ -883,7 +899,7 @@ function addForm() {
   text.setAttribute("aria-label", t("說明"));
   const target = scope;
   const form = taskForm("/api/tasks", (b) => [el("small", { textContent: t("加到：{where}", { where: said(target.title) + (target.label ? "｜" + said(target.label) : t("（整個資料夾）")) }) }), title, text, el("div", {}, b)],
-    t("新增任務"), ["title", "text"], () => ({ title: title.value, text: text.value, project: target.title, model: target.stem }));
+    t("新增任務"), ["title", "text"], () => ({ title: title.value, text: text.value, project: target.title, model: nameOf(target) }));
   const submit = form.onsubmit;
   form.onsubmit = async (e) => { adding = false; await submit(e); if (form.isConnected) adding = true; };
   return form;
@@ -910,9 +926,15 @@ async function loadTasks(force) {
     if (!r.ok) throw new Error(r.status);
     const text = await r.text();
     if (!force && (text === lastTasks || typing())) return;
+    const holds = () => JSON.stringify(tasks.map((x) => [x.project, x.hold])), before = holds();
     tasks = JSON.parse(text);
     lastTasks = text;
     renderTasks();
+    if (holds() === before || !models.length) return;
+    const top = list.scrollTop;
+    render();
+    list.scrollTop = top;
+    showHold();
   } catch {
     taskBtn.textContent = t("任務（讀取失敗）");
     lastTasks = "";

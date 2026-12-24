@@ -1,5 +1,5 @@
 // A private copy of the site on its own port, with made-up models in a temporary folder.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -48,6 +48,8 @@ export async function site() {
   const url = `http://127.0.0.1:${port}`;
   const stop = async () => { if (server.exitCode === null && !server.killed) { server.kill(); await new Promise((r) => server.once("exit", r)); } };
   return { dir, url, put, stop, log: () => log,
+    // The command the AIs use.
+    tasks: (...args) => execFileSync(process.env.MODELS_PYTHON || "/usr/bin/python3", [path.join(import.meta.dirname, "..", "model-tasks.py"), ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, MODEL_TASKS_FILE: path.join(dir, "tasks.jsonl"), MODELS_PRINTLOG: path.join(dir, "printlog"), MODELS_MARKS: path.join(dir, "marks") } }),
     models: async () => (await fetch(url + "/api/models")).json(),
     async close() { await stop(); await rm(dir, { recursive: true, force: true }); } };
 }
