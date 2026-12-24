@@ -9,11 +9,7 @@
     ["portal_contour_left", "Portal 托架 左"], ["portal_contour_right", "Portal 托架 右"],
     ["connector", "托架連接鍵"],
     ["connector_test_020", "連接鍵試印 間隙 0.20", "test"], ["connector_test_030", "連接鍵試印 間隙 0.30", "test"],
-    ["connector_test_040", "連接鍵試印 間隙 0.40", "test"],
-    ["dualsense_contour_preview", "DualSense 輪廓預覽", "old"],
-    ["dualsense", "DualSense 骨架（勿印）", "old"], ["switch_pro", "Switch Pro 骨架（勿印）", "old"],
-    ["switch2_pro", "Switch 2 Pro 骨架（勿印）", "old"], ["xbox", "Xbox 骨架（勿印）", "old"],
-    ["portal_left", "Portal 骨架 左（勿印）", "old"], ["portal_right", "Portal 骨架 右（勿印）", "old"] ] },
+    ["connector_test_040", "連接鍵試印 間隙 0.40", "test"] ] },
   { "project": "Lumina-Layers", "path": "", "title": "Lumina 色卡盒", "items": [
     ["swatch_box_body", "盒身"], ["swatch_box_lid", "盒蓋"] ] }
 ]
