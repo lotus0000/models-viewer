@@ -104,6 +104,26 @@ test("print records and tasks are saved, and a record can be deleted", async () 
   assert.equal((await post("/api/tasks", { title: "測試任務", project: "demo" })).status, 200);
   assert.equal((await (await fetch(s.url + "/api/tasks")).json()).at(-1).title, "測試任務");
 });
+test("a task can ask for sizes, and says in plain words what to do", async () => {
+  const ask = JSON.stringify([{ id: "pad", label: "pad height", unit: "mm", model: "base" }, { id: "back", label: "back board", options: ["yes", "no"] }]);
+  const id = s.tasks("add", "Measure", "--by=Tester", "--next=Measure two things", `--ask=${ask}`).match(/task (\d+)/)[1], task = async () => (await (await fetch(s.url + "/api/tasks")).json()).find((x) => x.id === Number(id));
+  assert.throws(() => s.tasks("log", id, "--by=Tester", "--type=note", "--text=x", '--ask=[{"id":"a","label":"b"}]'));
+  const send = async (answers) => { const r = await post("/api/tasks/" + id, { answers }); return [r.status, await r.text()]; };
+  for (const bad of ["0", "-3", "1e3", "abc", "12345"]) assert.match((await send({ pad: bad })).join(), /^400,「pad height」要填/);
+  assert.equal((await send({ back: "maybe" }))[0], 400);
+  assert.equal((await send({ __proto__: "1", other: "3" }))[0], 400);
+  assert.equal((await send({ pad: "15,5" }))[0], 200);
+  assert.equal((await send({ pad: "15.5" }))[0], 400); // nothing new
+  assert.deepEqual((await task()).answers, { pad: 15.5 });
+  assert.equal((await send({ back: "yes" }))[0], 200);
+  assert.match(s.tasks("list"), /要主人做：Measure two things\n {3}量到 pad｜pad height：15.5 mm（base）\n {3}量到 back｜back board：yes\n/);
+  assert.equal((await send({ pad: "" }))[0], 200);
+  assert.deepEqual((await task()).answers, { back: "yes" });
+  assert.match(s.tasks("list"), /還沒量 pad｜pad height（base）/);
+  // A new status needs a new next step.
+  s.tasks("log", id, "--by=Tester", "--type=change", "--text=done", "--status=review");
+  assert.equal((await task()).next, "");
+});
 test("marks are saved with their pictures as a task the AIs can read", async () => {
   const m = await base(), shot = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(200)]).toString("base64");
   const view = { eye: [50, -60, 40], target: [0, 0, 0], aspect: 1.5, apart: false, cut: { axis: 2, at: 0.5, flip: false } };

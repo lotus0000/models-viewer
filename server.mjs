@@ -298,7 +298,7 @@ async function readPrints() {
     const gcode = path.join(PRINTS, sha + ".gcode.3mf"), cut = await stat(gcode).catch(() => null);
     const slice = cut && await readSlice(gcode, cut);
     prints.set(sha, { files: { ...(cut && { gcode }), ...(solid && { glb }), png: path.join(PRINTS, sha + ".png"), print: path.join(PRINTS, sha + ".3mf") }, sha, id, name: `${[kept.series, label].filter(Boolean).join(" ").replace(/[/:]/g, "-").replace(/\s+/g, " ")}.3mf`, info: {
-      id, title: kept.title || "Lumina 疊色", series: kept.series || undefined, figure: Boolean(kept.figure), label, kind: "main", order: 0, mtime: kept.at, slices: slice ? [slice] : [], versions: [], source: kept.source || (kept.note ? "Lumina 範例" : "Lumina 下載"), file: kept.name, note: kept.note, steps: kept.steps,
+      id, title: kept.title || "Lumina 疊色", series: kept.series || undefined, figure: Boolean(kept.figure), label, kind: "main", order: 0, mtime: kept.at, slices: slice ? [slice] : [], versions: [], source: kept.source || (kept.note ? "Lumina 範例" : "Lumina 下載"), file: kept.name, note: kept.note, steps: kept.steps, plates: kept.plates, view: kept.view,
       picture: solid ? "glb" : "png", print: true, colors: (kept.colors || []).filter((c) => /^#[0-9a-f]{6}/i.test(c)).map((c) => c.slice(0, 7)), layer: kept.layer,
     } });
   }
@@ -413,15 +413,25 @@ async function readBody(req, limit = 20000) {
 // model-tasks.py reads the same file, so the AIs can see it.
 const PRINTLOG = process.env.MODELS_PRINTLOG || path.join(PUBLIC, "..", "printlog");
 const printlog = JSON.parse(await readFile(path.join(PRINTLOG, "log.json"), "utf8").catch((e) => { if (e.code === "ENOENT") return "{}"; throw e; }));
+// Which plates of a figure are printed: { sha: { plate number: when } }.
+const platesDone = JSON.parse(await readFile(path.join(PRINTLOG, "plates.json"), "utf8").catch((e) => { if (e.code === "ENOENT") return "{}"; throw e; }));
+const platesOf = (hit) => hit.info.plates?.map((p, i) => ({ ...p, done: platesDone[hit.sha]?.[i + 1] }));
+async function markPlate(hit, body) {
+  if (!Number.isInteger(body.plate) || !hit.info.plates?.[body.plate - 1] || typeof body.done !== "boolean") return "沒有這一盤";
+  const mine = (platesDone[hit.sha] ||= {});
+  if (body.done) mine[body.plate] ||= Date.now(); else delete mine[body.plate];
+  await saveLog("plates.json", platesDone);
+  return { plates: platesOf(hit) };
+}
 const RESULTS = new Set(["good", "adjust", "failed"]);
 const logKey = (hit) => hit.info.key || `${hit.info.title}/${hit.info.id}`;
 const logOf = (hit) => (Object.hasOwn(printlog, logKey(hit)) ? printlog[logKey(hit)] : []);
 const versionOf = (hit) => (hit.sha || hit.info.hash).slice(0, 32);
 let saving = Promise.resolve();
-const saveLog = () => (saving = saving.catch(() => {}).then(async () => {
-  const file = path.join(PRINTLOG, "log.json");
+const saveLog = (name = "log.json", data = printlog) => (saving = saving.catch(() => {}).then(async () => {
+  const file = path.join(PRINTLOG, name);
   await mkdir(PRINTLOG, { recursive: true });
-  await writeFile(file + ".new", JSON.stringify(printlog, null, 1));
+  await writeFile(file + ".new", JSON.stringify(data, null, 1));
   await rename(file + ".new", file);
 }));
 function jpegs(given) {
@@ -449,15 +459,50 @@ async function removePrint(hit, id) {
   await Promise.all(entry.photos.map((p) => unlink(path.join(PRINTLOG, p + ".jpg")).catch(() => {})));
   return null;
 }
+// The task list. model-tasks.py reads the same lines the same way.
+async function readTasks() {
+  const text = await readFile(TASKS, "utf8").catch((e) => { if (e.code === "ENOENT") return ""; throw e; });
+  const tasks = new Map(), filled = (o) => Object.fromEntries(Object.entries(o).filter(([, x]) => x !== ""));
+  for (const line of text.split("\n")) {
+    let e; try { e = JSON.parse(line); } catch { continue; }
+    const t = tasks.get(e.task) || { id: e.task, title: "", project: "", models: [], status: "todo", hold: {}, next: "", ask: [], answers: {}, log: [] };
+    if (e.status && e.status !== t.status) t.next = "";
+    for (const k of ["title", "project", "models", "status", "next", "ask"]) if (e[k]) t[k] = e[k];
+    t.hold = t.status === "done" ? {} : filled({ ...t.hold, ...e.hold });
+    t.answers = filled({ ...t.answers, ...e.answers });
+    t.log.push({ by: e.by, type: e.type, at: e.at, text: e.text, status: e.status, marks: e.marks, own: e.by === "主人" && !e.answers });
+    tasks.set(e.task, t);
+  }
+  return tasks;
+}
+// Sizes the owner measured. An empty one takes an earlier answer back.
+async function readAnswers(id, given) {
+  const { ask = [], answers = {} } = (await readTasks()).get(Number(id)) || {}, kept = {}, lines = [];
+  for (const a of ask) {
+    if (!Object.hasOwn(given, a.id)) continue;
+    let x = String(given[a.id] ?? "").trim().replace(",", ".");
+    if (x && !a.options) {
+      if (!/^\d{1,4}(\.\d{1,2})?$/.test(x) || !Number(x)) return `「${a.label}」要填大於 0 的數字，最多兩位小數`;
+      x = Number(x);
+    } else if (x && !a.options.includes(x)) return "選項不正確";
+    if (x === (answers[a.id] ?? "")) continue;
+    kept[a.id] = x;
+    lines.push(`${a.label}：${`${x || "—"} ${a.unit || ""}`.trim()}`);
+  }
+  return lines.length ? { kept, text: lines.join("\n") } : "沒有新的尺寸";
+}
 // Task changes from the page. Goes through model-tasks.py so its file lock covers the AIs too.
 async function writeTask(id, body, marks) {
-  const text = String(body.text ?? "").trim().slice(0, 4000);
+  const found = id && body.answers && typeof body.answers === "object" ? await readAnswers(id, body.answers) : null;
+  if (typeof found === "string") return found;
+  const text = found ? found.text : String(body.text ?? "").trim().slice(0, 4000);
   const args = [path.join(PUBLIC, "..", "model-tasks.py")];
   if (id) {
     if (body.status && !STATUSES.has(body.status)) return "狀態不正確";
     if (!text && !body.status) return "請輸入內容";
     args.push("log", id, "--type=note", `--text=${text}`);
     if (body.status) args.push(`--status=${body.status}`);
+    if (found) args.push(`--answers=${JSON.stringify(found.kept)}`);
   } else {
     const title = String(body.title ?? "").trim().slice(0, 200);
     if (!title) return "請輸入標題";
@@ -516,7 +561,7 @@ http.createServer(async (req, res) => {
     if (!HOSTS.has(String(req.headers.host).toLowerCase())) return send(403, "text/plain", "forbidden");
     const url = new URL(req.url, "http://x");
     const write = url.pathname.match(/^\/api\/tasks(?:\/(\d{1,9}))?$/);
-    const print = url.pathname.match(/^\/api\/prints\/([0-9a-f]{16})(?:\/([0-9a-f]{16})\/delete)?$/);
+    const print = url.pathname.match(/^\/api\/prints\/([0-9a-f]{16})(?:\/([0-9a-f]{16})\/delete|\/(plate))?$/);
     const mark = url.pathname === "/api/marks";
     if (req.method === "POST" && (write || print || mark)) {
       // Only this page may write: other sites can't set this Origin or send JSON without a preflight.
@@ -528,13 +573,13 @@ http.createServer(async (req, res) => {
       if (!body || typeof body !== "object") return send(400, "text/plain; charset=utf-8", "內容格式不正確");
       const hit = print && (index.get(print[1]) || pictures.get(print[1]));
       if (print && !hit) return send(404, "text/plain; charset=utf-8", "找不到這個模型，請重新整理");
-      const result = await (mark ? addMarks(body) : write ? writeTask(write[1], body) : print[2] ? removePrint(hit, print[2]) : addPrint(hit, body));
+      const result = await (mark ? addMarks(body) : write ? writeTask(write[1], body) : print[3] ? markPlate(hit, body) : print[2] ? removePrint(hit, print[2]) : addPrint(hit, body));
       return typeof result === "string" ? send(400, "text/plain; charset=utf-8", result) : send(200, "application/json", JSON.stringify(result || {}));
     }
     if (req.method !== "GET" && req.method !== "HEAD") return send(405, "text/plain", "not allowed");
     if (url.pathname === "/api/models") {
       await scan();
-      const list = [...index.values(), ...pictures.values()].map((hit) => { const { hash, key, ...m } = hit.info; return { ...m, v: versionOf(hit), log: logOf(hit) }; }).sort((a, b) => a.order - b.order || b.mtime - a.mtime);
+      const list = [...index.values(), ...pictures.values()].map((hit) => { const { hash, key, ...m } = hit.info; return { ...m, plates: platesOf(hit), v: versionOf(hit), log: logOf(hit) }; }).sort((a, b) => a.order - b.order || b.mtime - a.mtime);
       const body = JSON.stringify({ models: list, layouts: [...layouts.values()].map(({ tag, failed, ...x }) => x), english: await english() });
       return await sendCached(req, res, "application/json", "models", body, async () => body);
     }
@@ -546,17 +591,7 @@ http.createServer(async (req, res) => {
       return createReadStream(file).on("error", () => res.destroy()).pipe(res);
     }
     if (url.pathname === "/api/tasks") {
-      const text = await readFile(TASKS, "utf8").catch((e) => { if (e.code === "ENOENT") return ""; throw e; });
-      const tasks = new Map();
-      for (const line of text.split("\n")) {
-        let e; try { e = JSON.parse(line); } catch { continue; }
-        const t = tasks.get(e.task) || { id: e.task, title: "", project: "", models: [], status: "todo", hold: {}, log: [] };
-        for (const k of ["title", "project", "models", "status"]) if (e[k]) t[k] = e[k];
-        t.hold = t.status === "done" ? {} : Object.fromEntries(Object.entries({ ...t.hold, ...e.hold }).filter(([, why]) => why));
-        t.log.push({ by: e.by, type: e.type, at: e.at, text: e.text, status: e.status, marks: e.marks });
-        tasks.set(e.task, t);
-      }
-      const body = JSON.stringify([...tasks.values()]);
+      const body = JSON.stringify([...(await readTasks()).values()]);
       return await sendCached(req, res, "application/json", "tasks", body, async () => body);
     }
     const m = url.pathname.match(/^\/api\/model\/([0-9a-f]{16})$/);

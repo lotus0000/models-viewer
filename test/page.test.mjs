@@ -221,7 +221,7 @@ test("a figure comes apart, and a click names the part in all its colours", { sk
   const chunk = Buffer.from(json), word = (...n) => Buffer.from(new Uint32Array(n).buffer), base = "versions/prints/" + "c".repeat(64);
   await s.put(base + ".glb", Buffer.concat([word(0x46546c67, 2, 28 + chunk.length + bin.length, chunk.length, 0x4e4f534a), chunk, word(bin.length, 0x4e4942), bin]));
   await s.put(base + ".3mf", "x");
-  await s.put(base + ".json", JSON.stringify({ name: "h.3mf", at: 1, title: "手辦", figure: true, series: "Dino set", label: "two blocks", source: "MakerWorld", colors: ["#ff0000", "#0000ff"] }));
+  await s.put(base + ".json", JSON.stringify({ name: "h.3mf", at: 1, title: "手辦", figure: true, series: "Dino set", label: "two blocks", source: "MakerWorld", view: "top", colors: ["#ff0000", "#0000ff"], plates: [{ name: "left", seconds: 7200 }, { name: "right", seconds: 3600 }] }));
   await nextScan();
   await page.click("#refresh");
   await until(() => [...document.querySelectorAll("#list button")].some((b) => b.textContent.startsWith("two blocks")));
@@ -239,6 +239,16 @@ test("a figure comes apart, and a click names the part in all its colours", { sk
     for (let i = 1; i < 12; i++) { await page.mouse.click(x + (width * i) / 12, y + height / 2); await settle(30); said.add(await page.$eval("#info summary i", (e) => e.textContent)); }
     return said;
   };
+  // Plates are ticked off, and stay so for everyone.
+  assert.match(await text("#info .plates"), /已印 0／2 盤，還剩約 3 小時 0 分/);
+  await page.click("#info .plates input");
+  await until(() => document.querySelector("#info .plates").textContent.includes("已印 1／2 盤，還剩約 1 小時 0 分"));
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith("two blocks")).textContent.includes("1／2 盤")), true);
+  const figure = async () => (await s.models()).models.find((m) => m.label === "two blocks");
+  assert.deepEqual((await figure()).plates.map((p) => Boolean(p.done)), [true, false]);
+  assert.equal(await page.evaluate(async (id) => (await fetch(`/api/prints/${id}/plate`, { method: "POST", headers: { "content-type": "application/json" }, body: '{"plate":3,"done":true}' })).status, (await figure()).id), 400);
+  await page.click("#info .plates input");
+  await until(() => document.querySelector("#info .plates").textContent.includes("已印 0／2 盤"));
   await page.click("#viewbtn");
   await page.click("[data-v=top]");
   const together = await names();
@@ -318,6 +328,45 @@ test("a model that should not be printed yet says so, and why", { skip }, async 
   s.tasks("log", id, "--by=Tester", "--type=note", "--text=reopened", "--status=todo");
   assert.deepEqual(await hold(), {});
   assert.doesNotMatch(s.tasks("list"), /還不能印/);
+  await choose("組裝圖");
+  await shows("高 1.00 cm");
+});
+test("sizes are filled in on the page, a few at a time", { skip }, async () => {
+  const ask = [{ id: "pad", label: "pad height", unit: "mm", model: "lid", hint: "Stack cards" }, { id: "back", label: "back board", options: ["yes", "no"] }];
+  const id = s.tasks("add", "Sizes", "--by=Tester", "--next=One at a time is fine", `--ask=${JSON.stringify(ask)}`).match(/task (\d+)/)[1];
+  const held = s.tasks("add", "Lid", "--by=Tester", "--project=demo", "--model=lid", "--next=Measure first", "--text=long story", "--hold=lid=Too low").match(/task (\d+)/)[1];
+  await until(() => !document.querySelector("#refresh").disabled);
+  await page.click("#refresh");
+  await page.evaluate((id) => document.querySelector(`#list button[data-id="${id}"]`).click(), (await s.models()).models.find((m) => m.stem === "lid" && m.kind === "main").id);
+  await shows("Too low");
+  await page.setViewport({ width: 390, height: 844 });
+  await page.evaluate(() => { document.querySelector("#info details").open = true; [...document.querySelectorAll("#info .hold button")].find((b) => b.textContent === "填尺寸").click(); });
+  const at = `[data-task="${id}"]`;
+  await until((q) => document.querySelector(q)?.open, at);
+  await settle();
+  assert.equal(await page.$eval(at + " .ask input", (f) => { const r = f.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === f; }), true); // on a phone the details make room
+  await page.setViewport({ width: 1200, height: 800 });
+  await page.evaluate(() => { document.querySelector("#info details").open = true; });
+  assert.equal(await text(at + ">summary"), "SizesOne at a time is fine還差 2 個");
+  assert.equal(await text(`[data-task="${held}"]>summary`), "LidMeasure first待辦"); // plain words first, the story folded away
+  assert.equal(await page.evaluate((h) => { const p = [...document.querySelectorAll(`[data-task="${h}"] p`)].find((x) => x.textContent.includes("long story")); return p.closest("details").open; }, held), false);
+  await page.type(at + " .ask input", "abc");
+  await page.click(at + " .ask button");
+  await until((q) => document.querySelector(q + " .ask output").textContent.includes("「pad height」要填大於 0"), at);
+  await page.$eval(at + " .ask input", (f) => { f.value = "15.5"; f.dispatchEvent(new Event("input")); });
+  await page.click(at + " .ask button");
+  await until((q) => document.querySelector(q + ">summary").textContent.includes("還差 1 個"), at);
+  await shows("已填 15.5 mm，等 AI 改模型");
+  await page.select(at + " .ask select", "yes");
+  await page.$eval(at + " .ask select", (f) => f.dispatchEvent(new Event("input")));
+  await page.click(at + " .ask button");
+  await until((q) => document.querySelector(q + ">summary").textContent.includes("待辦"), at);
+  assert.deepEqual((await (await fetch(s.url + "/api/tasks")).json()).find((x) => x.id === Number(id)).answers, { pad: 15.5, back: "yes" });
+  for (const x of [id, held]) s.tasks("log", x, "--by=Tester", "--type=note", "--text=ok", "--status=done");
+  await until(() => !document.querySelector("#refresh").disabled);
+  await page.evaluate(() => { document.activeElement.blur(); document.querySelector("#refresh").click(); });
+  await until(() => !document.querySelector("#info .hold"));
+  await page.click("#taskbtn");
   await choose("組裝圖");
   await shows("高 1.00 cm");
 });

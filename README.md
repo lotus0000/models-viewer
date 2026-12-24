@@ -93,6 +93,8 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 - 點資料夾：顯示整個資料夾的任務。
 - 「看全部」：顯示所有任務。
 - 手辦的任務用 `--model <series>` 指定是哪一個。
+- `--next` 是給使用者看的一句白話，顯示在標題下面；AI 寫的細節收在「詳細紀錄」裡。改狀態時要給新的一句。
+- `--ask` 讓任務帶一張尺寸表格，在網頁上填，用 `model-tasks list` 讀。沒有指定資料夾的任務到處都會顯示。
 - 「還不能印」：`model-tasks log <編號> … --hold '<模型>=<原因>'` 會在清單和下載按鈕上方標出來，`--ready <模型>` 或任務改成完成就取消。
 
 ## 更新程式
@@ -107,8 +109,9 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 ## 手辦
 
 - 和疊色範例放在同一個地方：`versions/prints/<3MF 的 sha256>` 加 `.3mf`、`.glb`、`.png`、`.json`，不進 git（別人的作品不可散布）。
-- `.json` 用 `title: "手辦"`、`figure: true`、`source`、`series`（哪一個手辦，同名的收在「手辦」裡的同一個資料夾）、`label`、`note`、`colors`、`steps`（列印步驟，一行一步）。顏色在 GLB 裡，不跟網站的顏色變；GLB 沒有法線時頁面會自己算。
+- `.json` 用 `title: "手辦"`、`figure: true`、`source`、`series`（哪一個手辦，同名的收在「手辦」裡的同一個資料夾）、`label`、`note`、`colors`、`steps`（列印步驟，一行一步）、`plates`（每盤的 `name` 和 `seconds`，有才顯示列印進度）、`view`（打開時的視角，例如 `above`）。顏色在 GLB 裡，不跟網站的顏色變；GLB 沒有法線時頁面會自己算。
 - 要能「拆開」，GLB 裡每個零件各一個 mesh：`name` 是點零件時顯示的名稱，`extras.apart` 是拆開時移動的距離 `[x, y, z]`（mm，Z 朝上）。
+- 列印進度打的勾存在 `printlog/plates.json`，用 3MF 的 sha256 當鍵。換新的 3MF 會從零開始；盤沒變的話，重啟前把鍵改成新的 sha256。
 - 只換 GLB 時，把 `.json` 的 `at` 改成現在的時間（毫秒）再重啟，瀏覽器才會重新下載。
 
 ## 列印紀錄與更新

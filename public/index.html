@@ -74,12 +74,13 @@ canvas{display:block;touch-action:none}:is(.measuring,.marking) canvas{cursor:cr
 .facts{display:grid;gap:3px}.facts small:first-child{font-size:14px;color:var(--text)}
 .inks{display:flex;gap:6px}.inks i{width:20px;height:20px;border-radius:50%;border:1px solid #8a949f}
 .acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}.acts>:is(a,button){text-align:center}.acts>:only-child,.acts>.main,.acts>small,.acts>.main:first-child~button:nth-child(even),.acts:not(:has(.main))>button:nth-child(odd){grid-column:1/-1}
-#info .hold{margin:0;padding:8px 10px;border-left:3px solid var(--warn);border-radius:var(--r);background:var(--raise);font-size:13.5px;overflow-wrap:anywhere}.hold strong{display:block;color:var(--warn)}#info .held a.main{background:none;border-color:var(--edge);color:var(--text)}
+#info .hold{display:grid;gap:6px;justify-items:start;margin:0;padding:8px 10px;border-left:3px solid var(--warn);border-radius:var(--r);background:var(--raise);font-size:13.5px;overflow-wrap:anywhere}.hold strong{color:var(--warn)}.hold p{margin:0}#info .held a.main{background:none;border-color:var(--edge);color:var(--text)}
 .parts{display:grid;gap:6px}.parts button{text-align:left}#info .parts [aria-current=true],#info .compare [aria-current=true]{border-color:var(--warn);color:var(--warn)}
 #info select{display:block;width:100%}
 .compare{display:flex;flex-wrap:wrap;gap:6px}.compare small{flex-basis:100%}.compare:empty,.tune>div:empty{display:none}
 .steps,.tune{border-top:1px solid var(--line);padding-top:8px}
 .steps summary,.tune summary{padding:4px 0;font-weight:600}
+.plates{display:grid}.plates>em{display:block;margin:0 0 6px;font-style:normal;color:var(--muted);font-size:13px}.plates label{display:flex;align-items:baseline;gap:10px;padding:7px 0;cursor:pointer}.plates label+label{border-top:1px solid var(--line)}.plates input{color-scheme:dark;flex:none;width:18px;height:18px;margin:0;accent-color:#3b79b3;align-self:center}.plates label span{flex:1;font-size:13.5px}.plates label strong{margin-right:8px}.plates label:has(:checked) span{color:var(--muted);text-decoration:line-through}.plates output{color:#ffb4a8}
 .steps ol{margin:6px 0 0;padding:0;list-style:none;counter-reset:n;display:grid;gap:10px}
 .steps li{position:relative;padding-left:32px;counter-increment:n;font-size:13.5px}
 .steps li::before{content:counter(n);position:absolute;left:0;top:0;width:21px;height:21px;border-radius:50%;background:var(--raise);color:var(--accent);font-size:12px;font-weight:600;line-height:21px;text-align:center}
@@ -118,6 +119,8 @@ body.details #info{position:static;width:auto;max-width:none;max-height:none;pad
 #taskhead{display:flex;align-items:center;gap:8px;padding:4px 6px 10px;border-bottom:1px solid var(--line);margin-bottom:6px}#taskhead strong{flex:1;overflow-wrap:anywhere}#taskhead button{flex:none;padding:4px 10px}
 #taskpanel form{display:grid;gap:8px;margin:0 8px 12px 24px}#taskpanel>form{margin:8px}#taskpanel textarea{resize:vertical;min-height:58px}
 #taskpanel form div{display:flex;gap:8px}#taskpanel form button{flex:none}#taskpanel form output{color:#ffb4a8}#taskpanel form output:empty{display:none}
+#taskpanel summary small{display:block;margin-top:2px;font-weight:400;font-size:13px;color:var(--text)}#taskpanel details details>summary{margin-left:18px;font-weight:400;color:var(--muted)}
+#taskpanel .ask label{display:grid;grid-template-columns:minmax(0,1fr) 84px 24px;gap:2px 8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}#taskpanel .ask small{display:block;color:var(--muted)}#taskpanel .ask em{font-style:normal;color:var(--muted)}#taskpanel .ask .done>:is(input,select){border-color:#8fd0a4}
 #taskpanel summary{align-items:baseline}#taskpanel summary span{overflow-wrap:anywhere}#taskpanel summary em{flex:none}
 #taskpanel p{margin:0 8px 12px 24px;overflow-wrap:anywhere;white-space:pre-wrap}#taskpanel p small{display:block}
 

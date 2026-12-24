@@ -34,7 +34,9 @@ export const words = {
   "原本 {size}。{hint}": "Originally {size}. {hint}", "下載調整後的 STL": "Download adjusted STL", "回到原本": "Back to original", "調整尺寸": "Adjust size", "套用上次的數字": "Use the last numbers",
   "還沒有舊版可比較，之後有更新會自動保留": "No earlier version to compare yet. Future changes are kept.", "和舊版比較…": "Compare with an earlier version…", "{time} 的版本": "Version of {time}", "（{note}）": " ({note})", "和舊版比較": "Compare with an earlier version",
   // list
-  "有新版": "Updated", "新": "New", "切片過期": "Slice again", "還不能印": "Don't print yet", "{n} 件": "{n} {n|part|parts}", "找不到符合的模型": "No models match", "沒有 STL 模型": "There are no STL models",
+  "有新版": "Updated", "新": "New", "切片過期": "Slice again", "還不能印": "Don't print yet",
+  "填尺寸": "Enter the size", "已填 {size}，等 AI 改模型": "{size} entered; an AI still has to change the model", "選一個": "Choose", "儲存尺寸": "Save sizes", "還差 {n} 個": "{n} to go", "詳細紀錄（給 AI 看）": "Details (for the AIs)",
+  "列印進度": "Progress", "{n}／{all} 盤": "{n}/{all} plates", "已印 {plates}，還剩約 {time}": "{plates} printed, about {time} to go", "全部印好了": "All printed", "第 {n} 盤": "Plate {n}", "{n} 件": "{n} {n|part|parts}", "找不到符合的模型": "No models match", "沒有 STL 模型": "There are no STL models",
   "這個模型的檔案已移除或搬走": "This model's file was removed or moved", "這個模型有新版": "This model has a new version", "載入": "Load", "更新中…": "Refreshing…", "已更新": "Refreshed", "更新失敗": "Refresh failed",
   // tasks
   "進行中": "Doing", "待 review": "To review", "待辦": "To do", "完成": "Done", "新增": "Add", "修改": "Change", "備註": "Note", "沒有儲存：{why}": "Not saved: {why}", "寫意見（可留空，只改狀態）": "Comment (may stay empty to change only the status)", "意見": "Comment",
@@ -53,7 +55,7 @@ export const words = {
 export const server = {
   "專案": "Project", "Orca：{x}": "Orca: {x}", "Lumina 作品庫": "Lumina library", "Lumina 範例": "Lumina sample", "Lumina 下載": "Lumina download", "Lumina 疊色": "Lumina layered colours", "手辦": "Figures", "疊色 {x}": "Layered print {x}", "範例：{x}": "Sample: {x}", "從 git 重做": "rebuilt from git", "主人": "Owner",
   "設計檔有 {x} 個零件還沒對應到模型，沒有顯示": "Parts in the design with no matching model, not shown: {x}", "讀不到設計檔的排列，目前是上次的位置": "Could not read the design's layout. These are the last known positions.",
-  "請選結果": "Choose a result", "一次最多 4 張照片": "At most 4 photos at a time", "照片格式不正確": "The photo format is not supported", "找不到這筆紀錄，可能已刪除": "This record is missing. It may have been deleted.", "狀態不正確": "Unknown status", "請輸入內容": "Write something first", "請輸入標題": "Enter a title",
+  "請選結果": "Choose a result", "一次最多 4 張照片": "At most 4 photos at a time", "照片格式不正確": "The photo format is not supported", "找不到這筆紀錄，可能已刪除": "This record is missing. It may have been deleted.", "狀態不正確": "Unknown status", "「{x}」要填大於 0 的數字，最多兩位小數": "“{x}” needs a number above 0, with at most two decimals", "選項不正確": "That choice is not on the list", "沒有新的尺寸": "There are no new sizes", "沒有這一盤": "There is no such plate", "請輸入內容": "Write something first", "請輸入標題": "Enter a title",
   "請寫一句要做什麼": "Write what should be done", "標記要有 1 到 12 個": "There must be 1 to 12 marks", "圖片格式不正確": "The picture format is not supported", "找不到這個模型，請按「更新」": "This model is missing. Press Refresh.", "標記格式不正確": "The marks are not in the right format",
   "內容格式不正確或太長": "The content is too long or not in the right format", "內容格式不正確": "The content is not in the right format", "找不到這個模型，請重新整理": "This model is missing. Reload the page.",
   "這個模型不能調整尺寸，請按「更新」": "This model's size cannot be adjusted. Press Refresh.", "尺寸超出可以調整的範圍": "The size is outside the allowed range", "正在產生其他尺寸，請稍後再試": "Other sizes are being made. Try again shortly.",

@@ -38,8 +38,8 @@ new ResizeObserver(() => {
   drawNow(); // resizing clears the picture
 }).observe(main);
 
-const VIEWS = { iso: [1, -1.3, 0.9], top: [0, -0.001, 1], front: [0, -1, 0], side: [1, 0, 0], bottom: [0, -0.001, -1], figure: [1, -0.6, 0.35] };
-const firstView = (m) => (m?.figure ? "figure" : m?.picture ? "top" : "iso");
+const VIEWS = { iso: [1, -1.3, 0.9], top: [0, -0.001, 1], front: [0, -1, 0], side: [1, 0, 0], bottom: [0, -0.001, -1], figure: [1, -0.6, 0.35], above: [0, -0.22, 1] };
+const firstView = (m) => (m && Object.hasOwn(VIEWS, m.view) ? m.view : m?.figure ? "figure" : m?.picture ? "top" : "iso");
 function fit(direction) {
   controls.target.set(0, 0, 0);
   camera.position.copy(direction).setLength((radius / reach()) * 1.1);
@@ -584,7 +584,12 @@ function showHold() {
   const why = holdOf(openModel), acts = info.querySelector(".acts");
   info.querySelector(".hold")?.remove();
   acts?.classList.toggle("held", Boolean(why));
-  if (why) acts?.before(el("p", { className: "hold" }, el("strong", { textContent: t("還不能印") }), why));
+  if (!why) return;
+  // The size it waits for, if a task asks for one.
+  const task = tasks.find((x) => x.status !== "done" && x.ask.some((a) => a.model === openModel.stem)), a = task?.ask.find((a) => a.model === openModel.stem), got = task?.answers[a.id];
+  acts?.before(el("div", { className: "hold" }, el("strong", { textContent: t("還不能印") }), el("p", { textContent: why }), ...(!task ? [] : got === undefined
+    ? [el("button", { textContent: t("填尺寸"), onclick: () => showTask(task.id) })]
+    : [el("p", { textContent: t("已填 {size}，等 AI 改模型", { size: `${got} ${a.unit || ""}`.trim() }) })])));
 }
 async function open(m) {
   const mine = ++token;
@@ -629,8 +634,37 @@ function pictureInfo(m) {
   const lines = [...(s ? [line(`${t("列印約 {time}", { time: time(s) })} · ${s.grams.toFixed(0)} g ${s.filament} · ${s.printer} · ${s.plate}`)] : []), ...(facts.length ? [line(facts.join(" · "))] : []),
     ...(m.picture === "png" ? [line(t("這件作品沒有 3D 預覽，只顯示圖片"))] : [])];
   return [...(m.colors.length ? [colors] : []), ...(lines.length ? [el("div", { className: "facts" }, ...lines)] : []),
-    ...(m.note ? [line(m.note)] : []), ...(apartBtn.hidden ? [] : [line(t("按「拆開」看零件怎麼接，點零件看名稱和在第幾盤"))]), actions(m),
+    ...(m.note ? [line(m.note)] : []), ...(apartBtn.hidden ? [] : [line(t("按「拆開」看零件怎麼接，點零件看名稱和在第幾盤"))]), actions(m), ...platesInfo(m),
     ...(m.steps?.length ? [el("details", { className: "steps", open: true, ontoggle: (e) => e.stopPropagation() }, el("summary", { textContent: t("列印步驟") }), el("ol", {}, ...m.steps.map((step) => el("li", { textContent: step }))))] : [])];
+}
+// Plates of a big print, ticked off one by one. Kept on the server, so phone and computer agree.
+const platesLeft = (m) => m.plates.filter((p) => !p.done).reduce((n, p) => n + p.seconds, 0);
+const platesText = (m) => t("{n}／{all} 盤", { n: m.plates.filter((p) => p.done).length, all: m.plates.length });
+function platesInfo(m) {
+  if (!m.plates?.length) return [];
+  const sum = el("em"), out = el("output");
+  const say = () => { sum.textContent = platesLeft(m) ? t("已印 {plates}，還剩約 {time}", { plates: platesText(m), time: time({ seconds: platesLeft(m) }) }) : t("全部印好了"); };
+  say();
+  const rows = m.plates.map((p, i) => {
+    const box = el("input", { type: "checkbox", checked: Boolean(p.done) });
+    box.onchange = async () => {
+      box.disabled = true;
+      out.textContent = "";
+      try {
+        const { plates } = await post(`/api/prints/${m.id}/plate`, { plate: i + 1, done: box.checked });
+        m.plates = plates;
+        const kept = models.find((x) => x.id === m.id);
+        if (kept) kept.plates = plates;
+        const top = list.scrollTop;
+        render();
+        list.scrollTop = top;
+        say();
+      } catch (err) { box.checked = !box.checked; out.textContent = t("沒有儲存：{why}", { why: err.message }); }
+      box.disabled = false;
+    };
+    return el("label", {}, box, el("span", {}, el("strong", { textContent: t("第 {n} 盤", { n: i + 1 }) }), p.name), el("small", { textContent: time(p) }));
+  });
+  return [el("details", { className: "steps plates", open: true, ontoggle: (e) => e.stopPropagation() }, el("summary", {}, el("span", { textContent: t("列印進度") })), sum, ...rows, out)];
 }
 function partInfo(m) {
   const buttons = m.parts.map((p) => {
@@ -720,6 +754,7 @@ function item(m) {
   const tags = [
     holdOf(m) && tag(t("還不能印"), "warn"),
     !m.parts && m.kind !== "old" && seen[m.id] !== m.v && tag(seen[m.id] ? t("有新版") : t("新"), "fresh"),
+    m.plates?.some((p) => p.done) && tag(platesText(m), "good"),
     m.slices?.some((x) => x.stale) && tag(t("切片過期"), "warn"),
     last && tag(RESULTS[last.result], last.result === "good" ? "good" : "warn"),
   ].filter(Boolean);
@@ -730,9 +765,11 @@ function item(m) {
   b.setAttribute("aria-current", m.id === current);
   return b;
 }
+let wasOpen = new Set(), wasForced = false; // drawing the list again does not close what is open
 function folder(key, title, count, byDefault, forced, kids, scope) {
-  const d = el("details", { open: forced || (saved[key] ?? byDefault) }, // key: the folder's own title, then maybe /test, /old or /series/name
+  const d = el("details", { open: forced || (saved[key] ?? (wasOpen.has(key) || byDefault)) }, // key: the folder's own title, then maybe /test, /old or /series/name
     el("summary", {}, el("span", { textContent: title }), el("em", { textContent: count })), ...kids);
+  d.dataset.key = key;
   d.firstChild.onclick = () => { // runs before the toggle, and only on a real click
     if (scope) setScope(scope);
     if (forced) return;
@@ -749,6 +786,8 @@ function render() {
   });
   watcher.disconnect();
   const forced = words.length > 0;
+  if (!wasForced) wasOpen = new Set([...list.querySelectorAll("details[open]")].map((d) => d.dataset.key));
+  wasForced = forced;
   const titles = [...new Set(hits.map((m) => m.title))].sort((a, b) => a.localeCompare(b, "zh-TW"));
   list.replaceChildren(...titles.map((title) => {
     const mine = hits.filter((m) => m.title === title);
@@ -779,10 +818,10 @@ let lastTasks = "", tasks = [], scope = null, showAll = false;
 // scope is the model being viewed, or { title } after clicking a whole folder.
 function setScope(s) { scope = s; showAll = false; renderTasks(); }
 const nameOf = (m) => m.stem || m.series; // what a task calls a model; all prints of a figure share its series
-const inScope = (x) => showAll || !scope ||
+const inScope = (x) => showAll || !scope || !x.project || // one without a folder concerns everything
   (x.project === scope.title && (!nameOf(scope) || !x.models.length || x.models.includes(nameOf(scope))));
-function fold(key, title, right, kids) {
-  const d = el("details", { open: opened.has(key) }, el("summary", {}, el("span", { textContent: title }), el("em", { textContent: right })), ...kids);
+function fold(key, title, right, kids, under) {
+  const d = el("details", { open: opened.has(key) }, el("summary", {}, el("span", {}, title, ...(under ? [el("small", { textContent: under })] : [])), el("em", { textContent: right })), ...kids);
   d.ontoggle = () => { d.open ? opened.add(key) : opened.delete(key); };
   return d;
 }
@@ -821,6 +860,33 @@ function replyForm(task) {
     ...Object.entries(STATUS).filter(([s]) => s !== task.status).map(([value, name]) => el("option", { value, textContent: t("改成「{status}」", { status: name }) })));
   status.setAttribute("aria-label", t("狀態"));
   return taskForm(`/api/tasks/${task.id}`, (b) => [text, el("div", {}, status, b)], t("儲存"), [key], () => ({ text: text.value, status: status.value }));
+}
+
+// Sizes a task asks the owner to measure. Any number of them may be filled in at a time.
+const missing = (x) => x.ask.filter((a) => x.answers[a.id] === undefined).length;
+function askForm(task) {
+  const key = (a) => `ask${task.id}/${a.id}`, fields = new Map();
+  const rows = task.ask.map((a) => {
+    const now = String(task.answers[a.id] ?? "");
+    const f = a.options ? el("select", {}, el("option", { value: "", textContent: t("選一個") }), ...a.options.map((x) => el("option", { value: x, textContent: x })))
+      : el("input", { type: "text", inputMode: "decimal", autocomplete: "off", maxLength: 7 });
+    f.value = drafts.get(key(a)) ?? now;
+    f.oninput = () => { if (f.value === now) drafts.delete(key(a)); else drafts.set(key(a), f.value); };
+    fields.set(a.id, f);
+    return el("label", { className: now ? "done" : "" }, el("span", {}, a.label, ...(a.hint ? [el("small", { textContent: a.hint })] : [])), f, el("em", { textContent: a.unit || "" }));
+  });
+  const form = taskForm(`/api/tasks/${task.id}`, (b) => [...rows, el("div", {}, b)], t("儲存尺寸"), task.ask.map(key),
+    () => ({ answers: Object.fromEntries([...fields].filter(([id]) => drafts.has(key({ id }))).map(([id, f]) => [id, f.value])) }));
+  form.className = "ask";
+  return form;
+}
+function showTask(id) {
+  opened.add(id);
+  if (!tasks.filter(inScope).some((x) => x.id === id)) showAll = true;
+  makeRoom(); // on a phone the details lie over the tasks
+  openTasks(true);
+  renderTasks();
+  taskPanel.querySelector(`[data-task="${id}"]`)?.scrollIntoView({ block: "start" });
 }
 
 // Print records: how each real print came out.
@@ -906,10 +972,15 @@ function addForm() {
 }
 function renderTasks() {
   const last = (x) => x.log.at(-1);
+  // What the owner wrote stays in sight; the AIs' notes are full of detail and stay folded.
+  const own = (e) => e.marks || (e.own && e.text);
+  const notes = (x) => { const es = [...x.log].reverse().filter((e) => !own(e)); return es.length ? [fold(`log${x.id}`, t("詳細紀錄（給 AI 看）"), es.length, es.map(entry))] : []; };
+  const row = (x, status, kids) => { const d = fold(x.id, x.title, x.status !== "done" && missing(x) ? t("還差 {n} 個", { n: missing(x) }) : status, kids, x.next); d.dataset.task = x.id; return d; };
+  const entry = (e) =>
+    el("p", {}, el("small", { textContent: `${said(e.by)} · ${TYPES[e.type] || e.type} · ${when(e.at)}${e.status ? " · → " + (STATUS[e.status] || e.status) : ""}` }), e.text || "", ...(e.marks ? [markLinks(e.marks)] : []));
   const mine = tasks.filter(inScope);
   const rows = (s) => mine.filter((x) => x.status === s).sort((a, b) => Date.parse(last(b).at) - Date.parse(last(a).at)).map((x) =>
-    fold(x.id, x.title, STATUS[x.status], [replyForm(x), ...[...x.log].reverse().map((e) =>
-      el("p", {}, el("small", { textContent: `${said(e.by)} · ${TYPES[e.type] || e.type} · ${when(e.at)}${e.status ? " · → " + (STATUS[e.status] || e.status) : ""}` }), e.text || "", ...(e.marks ? [markLinks(e.marks)] : [])))]));
+    row(x, STATUS[x.status], [...(x.ask.length ? [askForm(x)] : []), replyForm(x), ...[...x.log].reverse().filter(own).map(entry), ...notes(x)]));
   const open = ["doing", "review", "todo"].flatMap(rows), done = rows("done");
   taskBtn.textContent = t("任務 {n}", { n: open.length });
   const where = showAll || !scope ? t("全部任務") : said(scope.label || scope.title);
@@ -926,7 +997,7 @@ async function loadTasks(force) {
     if (!r.ok) throw new Error(r.status);
     const text = await r.text();
     if (!force && (text === lastTasks || typing())) return;
-    const holds = () => JSON.stringify(tasks.map((x) => [x.project, x.hold])), before = holds();
+    const holds = () => JSON.stringify(tasks.map((x) => [x.project, x.hold, x.ask, x.answers, x.status])), before = holds();
     tasks = JSON.parse(text);
     lastTasks = text;
     renderTasks();
@@ -1103,7 +1174,7 @@ marker.onsubmit = async (e) => {
     if (markDrafts.get(m.id) === d) markDrafts.delete(m.id);
     if (shown?.userData.model.id === m.id) setMarking(false);
     await loadTasks(true);
-    notice.replaceChildren(t("已存成任務，AI 看得到標記和圖片"), el("button", { textContent: t("看任務"), onclick: () => { notice.hidden = true; opened.add(task); openTasks(true); renderTasks(); } }));
+    notice.replaceChildren(t("已存成任務，AI 看得到標記和圖片"), el("button", { textContent: t("看任務"), onclick: () => { notice.hidden = true; showTask(task); } }));
     notice.hidden = false;
   } catch (err) {
     save.disabled = false;

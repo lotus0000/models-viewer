@@ -13,6 +13,17 @@
 --hold marks a model 「還不能印」 on the page, with the reason above its download buttons.
 --ready takes the mark away again, and so does setting the task to done.
 
+  model-tasks log 3 --by Claude --type change --text '...' --next '先量手把底下要墊多高，量好前不要印。'
+  model-tasks log 7 --by Claude --type note --text '...' --ask '[{"id": "desk", "label": "桌板多厚", "unit": "mm", "hint": "..."}]'
+
+--next is one plain sentence for the owner: what to do now, or that there is nothing to do.
+No part names or jargon. The page shows it under the title and folds the AIs' notes away.
+It goes away when the status changes, so give a new one then.
+
+--ask gives the task a form with sizes for the owner to fill in: id, label, and unit (mm or cm)
+or options (a list to pick from); hint says how to measure, and model is the STL that waits
+for the answer. It replaces the task's earlier questions; answers stay. `list` prints them.
+
 --project is the folder name on the page. --model is an STL file name without .stl,
 or a figure's series, such as Thunderjaw; repeat it for several. The page shows a task only on those models, or on every model in
 the folder when no --model is given. `log` can also set --project and --model.
@@ -38,16 +49,22 @@ def fold(lines):
     for line in lines:
         if not line.strip(): continue
         e = json.loads(line)
-        t = tasks.setdefault(e["task"], {"id": e["task"], "title": "", "project": "", "models": [], "status": "todo", "hold": {}, "log": []})
-        for k in ("title", "project", "models", "status"):
+        t = tasks.setdefault(e["task"], {"id": e["task"], "title": "", "project": "", "models": [], "status": "todo", "hold": {}, "next": "", "ask": [], "answers": {}, "log": []})
+        if e.get("status", t["status"]) != t["status"]: t["next"] = ""
+        for k in ("title", "project", "models", "status", "next", "ask"):
             if e.get(k): t[k] = e[k]
         t["hold"] = {} if t["status"] == "done" else {m: why for m, why in {**t["hold"], **e.get("hold", {})}.items() if why}
+        t["answers"] = {k: v for k, v in {**t["answers"], **e.get("answers", {})}.items() if v != ""}
         t["log"].append(e)
     return tasks
 
 def show(t, full=False):
     print(f'{t["id"]}. [{t["status"]}] {t["title"]}' + (f'（{t["project"]}{"：" if t["models"] else ""}{"、".join(t["models"])}）' if t["project"] else ""))
     for m, why in t["hold"].items(): print(f"   還不能印 {m}：{why}")
+    if t["next"]: print(f'   要主人做：{t["next"]}')
+    for a in t["ask"]:
+        got = t["answers"].get(a["id"])
+        print(f'   {"量到" if got is not None else "還沒量"} {a["id"]}｜{a["label"]}' + (f'：{got} {a.get("unit", "")}'.rstrip() if got is not None else "") + (f'（{a["model"]}）' if a.get("model") else ""))
     for e in t["log"] if full else t["log"][-1:]:
         print(f'   {e["at"][:16]} {e["by"]} {e["type"]}{" → " + e["status"] if e.get("status") else ""}: {e.get("text") or "-"}')
         if e.get("marks"): marks(e["marks"], full)
@@ -79,6 +96,13 @@ def prints(model="", problems=False):
             at = datetime.datetime.fromtimestamp(e["at"] / 1000).isoformat(timespec="minutes")
             print(f'   {at} 主人 {RESULT.get(e["result"], e["result"])}: {e["text"] or "-"}' + "".join(f'\n      {PRINTLOG}/{p}.jpg' for p in e["photos"]))
 
+def questions(text):
+    try: ask = json.loads(text)
+    except ValueError: sys.exit("--ask is not JSON")
+    if not isinstance(ask, list) or not all(isinstance(a, dict) and a.get("id") and a.get("label") and (a.get("unit") in ("mm", "cm") or isinstance(a.get("options"), list)) for a in ask) or len({a["id"] for a in ask}) != len(ask):
+        sys.exit("--ask needs a list, each with its own id, a label, and a unit (mm or cm) or options")
+    return ask
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     s = p.add_subparsers(dest="cmd", required=True)
@@ -91,7 +115,8 @@ def main():
     for c in (a, l):
         c.add_argument("--by", required=True); c.add_argument("--project", default=""); c.add_argument("--model", action="append", default=[]); c.add_argument("--status", choices=STATUS)
         c.add_argument("--hold", action="append", default=[], metavar="MODEL=WHY"); c.add_argument("--ready", action="append", default=[], metavar="MODEL")
-        c.add_argument("--at", help=argparse.SUPPRESS); c.add_argument("--marks", help=argparse.SUPPRESS)
+        c.add_argument("--at", help=argparse.SUPPRESS); c.add_argument("--marks", help=argparse.SUPPRESS); c.add_argument("--answers", help=argparse.SUPPRESS)
+        c.add_argument("--next", default=""); c.add_argument("--ask", metavar="JSON")
     o = p.parse_args()
     if o.cmd == "prints": return prints(o.model)
     with open(FILE, "a+", encoding="utf-8") as f:
@@ -109,6 +134,9 @@ def main():
         if o.cmd == "add": e.update(title=o.title.strip(), status=o.status or "todo")
         elif o.status: e["status"] = o.status
         if o.marks: e["marks"] = o.marks
+        if o.next.strip(): e["next"] = o.next.strip()
+        if o.ask: e["ask"] = questions(o.ask)
+        if o.answers: e["answers"] = json.loads(o.answers)
         if o.project: e["project"] = o.project
         if o.model: e["models"] = [m.removesuffix(".stl") for m in o.model]
         hold = {m.strip().removesuffix(".stl"): why.strip() for m, _, why in (h.partition("=") for h in o.hold)}
@@ -117,8 +145,10 @@ def main():
         if hold: e["hold"] = hold
         project = o.project or tasks.get(e["task"], {}).get("project", "")
         known = [x["title"] for x in json.load(open(NAMES, encoding="utf-8"))] + ["手辦"]
-        if project not in known:
+        if project and project not in known:
             print(f'warning: project "{project}" is not a folder on the page, so this shows only under 看全部. Folders: {", ".join(known)}', file=sys.stderr)
         f.write(json.dumps(e, ensure_ascii=False) + "\n"); f.flush()
+        t = fold([json.dumps(x) for x in tasks.get(e["task"], {"log": []})["log"]] + [json.dumps(e)])[e["task"]]
+        if not t["next"] and t["status"] != "done": print("tip: add --next '<一句白話：現在要主人做什麼>', shown under the title on the page", file=sys.stderr)
         print(f'saved to task {e["task"]}')
 main()
