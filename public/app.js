@@ -56,10 +56,14 @@ function view(name) {
 }
 for (const b of document.querySelectorAll("#views [data-v]")) b.onclick = () => view(b.dataset.v);
 
-// One preview colour for every model, remembered in this browser. The STL itself has no colour.
+// Each printable model keeps its own preview colour in this browser. The STL itself has no colour.
+// An older single "color" key is still the fallback for models that have no colour of their own.
 const COLORS = [["藍", "#5f9fd4"], ["白", "#eeeeea"], ["灰", "#8d949b"], ["黑", "#2a2c2f"], ["紅", "#cf3f3a"], ["橘", "#ee8434"], ["黃", "#efc73c"], ["綠", "#4ba56a"], ["紫", "#8662b8"], ["粉", "#eb9ab6"]];
-const savedColor = store.get("color");
-let color = /^#[0-9a-f]{6}$/i.test(savedColor) ? savedColor : COLORS[0][1];
+const HEX = /^#[0-9a-f]{6}$/i;
+const hex = (value) => (HEX.test(value) ? value : null);
+const fallbackColor = () => hex(store.get("color")) || COLORS[0][1];
+const colorOf = (id) => hex(store.get("color:" + id)) || fallbackColor();
+let color = fallbackColor();
 const custom = Object.assign(document.createElement("input"), { type: "color", title: t("自訂顏色") });
 custom.setAttribute("aria-label", t("自訂顏色"));
 custom.oninput = () => pick(custom.value);
@@ -86,19 +90,45 @@ function foldable(button, box, key) {
 }
 foldable(colorBtn, colorBox, "colorsOpen");
 foldable($("#viewbtn"), $("#views"), "viewsOpen");
+function shownColor(m = openModel) {
+  if (!m || m.picture) return fallbackColor();
+  if (m.parts) return picked ? colorOf(picked.userData.model.id) : fallbackColor();
+  return colorOf(m.id);
+}
 function pick(value) {
+  if (!hex(value) || !openModel || openModel.picture) return;
+  if (openModel.parts) {
+    // A selected part keeps its own colour; with none selected, every part of the assembly takes this colour.
+    if (picked) store.set("color:" + picked.userData.model.id, value);
+    else for (const p of openModel.parts) store.set("color:" + p.model.id, value);
+  } else store.set("color:" + openModel.id, value);
   color = value;
-  store.set("color", value);
   paint();
 }
-// In an assembly each kind of part gets its own shade of the chosen colour.
+// In an assembly each kind of part gets its own shade of that part's colour, so matching colours stay distinct.
 const SHADES = [1, 0.7, 0.85, 0.55];
 function tint(group, value) {
+  const own = Boolean(group.userData.assembly) && value !== "#ffffff";
   for (const x of group.children) {
-    const c = new THREE.Color(x.userData.fixed || value);
+    const hexValue = x.userData.fixed || (own ? colorOf(x.userData.model.id) : value);
+    const c = new THREE.Color(hexValue);
     if (!x.userData.fixed) c.multiplyScalar(SHADES[x.userData.kind % SHADES.length]);
     x.material.color.copy(c);
     x.children[0]?.material.color.copy(x.userData.fixed ? new THREE.Color(value) : c).lerp(new THREE.Color("#ffb454"), 0.65);
+  }
+}
+function backdrop(value) {
+  const c = new THREE.Color(value);
+  // Dark parts get a lighter backdrop so their edges stay visible.
+  return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b < 0.06 ? "#59626c" : "#1b1e22";
+}
+function paintThumbs() {
+  for (const b of list.querySelectorAll("button")) {
+    const m = models.find((x) => x.id === b.dataset.id);
+    if (!m || m.picture) continue;
+    const value = m.parts ? fallbackColor() : colorOf(m.id);
+    b.style.setProperty("--model", value);
+    b.style.setProperty("--back", backdrop(value));
   }
 }
 function paint() {
@@ -107,12 +137,11 @@ function paint() {
   for (const b of swatches) b.setAttribute("aria-pressed", b.dataset.color === value);
   customBox.classList.toggle("on", !COLORS.some(([, v]) => v === value));
   custom.value = value;
-  const c = new THREE.Color(value);
-  // Dark parts get a lighter backdrop so their edges stay visible.
-  scene.background.set(0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b < 0.06 ? 0x59626c : 0x1b1e22);
+  scene.background.set(backdrop(value));
   if (shown) tint(shown, value);
   document.body.style.setProperty("--model", value);
   document.body.style.setProperty("--back", "#" + scene.background.getHexString());
+  paintThumbs();
   draw();
 }
 
@@ -277,7 +306,7 @@ function choose(x) {
   const name = info.querySelector("summary i");
   if (name) name.textContent = x ? "｜" + said(x.userData.part?.name || x.userData.model.label) : "";
   for (const b of info.querySelectorAll("[data-id]")) b.setAttribute("aria-current", b.dataset.id === x?.userData.model.id);
-  draw();
+  if (shown?.userData.assembly) { color = shownColor(); paint(); } else draw();
 }
 renderer.domElement.addEventListener("pointerdown", (e) => {
   pressed = e.isPrimary ? [e.clientX, e.clientY] : null;
@@ -616,6 +645,8 @@ async function open(m) {
     Object.assign(group.userData, { assembly: Boolean(m.parts), model: m });
     stopSeeing();
     put(group);
+    color = shownColor(m);
+    paint();
     apartBtn.hidden = !m.parts && !group.children[0].userData.part;
     showInfo(m);
     markSeen(m);
@@ -623,6 +654,8 @@ async function open(m) {
   } catch (e) {
     if (mine !== token) return;
     put(null);
+    color = shownColor(m);
+    paint();
     info.classList.remove("busy");
     info.textContent = t("打不開 {name}：{why}", { name: said(m.label), why: e.message });
   }
@@ -805,6 +838,7 @@ function render() {
     return folder(title, said(title), count(mine), here(mine), forced, kids, { title });
   }));
   if (!hits.length) list.textContent = models.length ? t("找不到符合的模型") : t("沒有 STL 模型");
+  else paintThumbs();
 }
 function mark() {
   for (const b of list.querySelectorAll("button")) b.setAttribute("aria-current", b.dataset.id === current);
@@ -1309,8 +1343,8 @@ try {
   await loadModels();
   const real = models.filter((m) => !m.parts);
   const first = models.find((m) => "#" + m.id === location.hash) || real.filter((m) => m.kind === "main").sort((a, b) => b.mtime - a.mtime)[0] || real[0];
-  const ids = new Set(models.map(thumbKey));
-  try { for (const k of Object.keys(localStorage)) if (k.startsWith("thumb:") && !ids.has(k)) localStorage.removeItem(k); } catch { /* storage may be blocked */ }
+  const ids = new Set(models.map(thumbKey)), colors = new Set(models.filter((m) => !m.parts && !m.picture).map((m) => "color:" + m.id));
+  try { for (const k of Object.keys(localStorage)) if ((k.startsWith("thumb:") && !ids.has(k)) || (k.startsWith("color:") && !colors.has(k))) localStorage.removeItem(k); } catch { /* storage may be blocked */ }
   try { seen = JSON.parse(store.get("seen")); } catch { /* start over */ }
   if (!seen || typeof seen !== "object") { // first visit: nothing is new
     seen = Object.fromEntries(real.map((m) => [m.id, m.v]));

@@ -24,7 +24,7 @@ export function openSettings(unsaved) {
     choice("unit", t("尺寸單位"), unit, [["mm", t("公釐 mm")], ["cm", t("公分 cm")], ["m", t("公尺 m")]]),
     el("small", { textContent: t("層高和「調整尺寸」固定用 mm，和切片軟體、設計檔一致。") }),
     el("h2", { textContent: t("重置") }),
-    reset("reset", t("恢復預設"), t("語言、單位、模型顏色和展開的選單"), (k) => PREFERENCES.has(k)),
+    reset("reset", t("恢復預設"), t("語言、單位、各模型顏色和展開的選單"), (k) => PREFERENCES.has(k) || k.startsWith("color:")),
     reset("clear", t("清除暫存"), t("縮圖和上次試調的尺寸，縮圖會自動重畫"), (k) => /^(thumb|tune):/.test(k)),
     el("small", { textContent: t("設定只存在這個瀏覽器。重置不會動到模型、任務、標記和列印紀錄。") }));
   if (!box.open) box.showModal();

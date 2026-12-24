@@ -9,7 +9,7 @@ export const words = {
   // settings
   "關閉": "Close", "語言": "Language", "尺寸單位": "Units", "公釐 mm": "Millimetres (mm)", "公分 cm": "Centimetres (cm)", "公尺 m": "Metres (m)",
   "層高和「調整尺寸」固定用 mm，和切片軟體、設計檔一致。": "Layer height and “Adjust size” always use mm, like slicers and the design files.",
-  "重置": "Reset", "恢復預設": "Restore defaults", "語言、單位、模型顏色和展開的選單": "Language, units, model colour and open menus", "清除暫存": "Clear cache", "縮圖和上次試調的尺寸，縮圖會自動重畫": "Thumbnails and the last sizes you tried. Thumbnails are drawn again.",
+  "重置": "Reset", "恢復預設": "Restore defaults", "語言、單位、各模型顏色和展開的選單": "Language, units, each model's colour and open menus", "清除暫存": "Clear cache", "縮圖和上次試調的尺寸，縮圖會自動重畫": "Thumbnails and the last sizes you tried. Thumbnails are drawn again.",
   "設定只存在這個瀏覽器。重置不會動到模型、任務、標記和列印紀錄。": "Settings are kept in this browser only. Resetting never touches models, tasks, marks or print records.",
   "還沒存的標記和文字會不見，要繼續嗎？": "Unsaved marks and text will be lost. Continue?",
   // colours

@@ -66,7 +66,8 @@ npm start                            # port 8795 by default; change it with MODE
 ## Settings
 
 - The settings button beside the search box changes the language and the unit of length, for this browser only. The page reloads after a change, and asks first if marks or text are not saved.
-- "Restore defaults" clears the language, unit, colour and open menus. "Clear cache" clears thumbnails and the sizes you tried. Neither touches data on the server.
+- Each printable part keeps its own preview colour in this browser. An older single colour is still the default for models that have not been given one. In an assembly each part uses its own colour, and shades still tell the parts apart. After you click a part, the palette changes only that part; with no part selected it changes every part of the assembly. Figures and layered-colour previews keep their own colours.
+- "Restore defaults" clears the language, unit, each model's colour and open menus. "Clear cache" clears thumbnails and the sizes you tried. Neither touches data on the server.
 - Layer height and "Adjust size" always use mm, and volume uses cm³.
 - The code contains the Chinese text, wrapped in `t("…")`, and the English is in `public/en.js`. A missing translation fails the tests.
 - Tasks, notes and print steps are written by people and are not translated.
