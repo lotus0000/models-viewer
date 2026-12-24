@@ -9,7 +9,7 @@
 <style>
 *{box-sizing:border-box}body{margin:0;height:100dvh;display:grid;grid-template-columns:320px 1fr;font:15px/1.45 system-ui,"PingFang TC",sans-serif;background:#1b1e22;color:#e8eaed}
 aside{display:flex;flex-direction:column;min-height:0;border-right:1px solid #343a41}
-header{padding:14px}h1{font-size:18px;margin:0 0 10px}
+aside header{padding:14px;display:flex;flex-wrap:wrap;gap:0 8px}h1{font-size:18px;margin:0 0 10px;flex-basis:100%}#q{flex:1;min-width:0}#refresh{flex:none;min-width:84px;font:inherit;color:inherit;background:#272c32;border:1px solid #48515b;border-radius:6px;cursor:pointer}#refresh:disabled{opacity:.7}
 input{width:100%;padding:9px;font:inherit;color:inherit;background:#272c32;border:1px solid #48515b;border-radius:6px}
 #list{overflow:auto;flex:1;padding:0 8px 16px}summary{display:flex;align-items:center;gap:8px;padding:10px 8px;cursor:pointer;font-weight:600;border-radius:6px;list-style:none}
 summary::-webkit-details-marker{display:none}summary::before{content:"";width:7px;height:7px;border:solid #a9b3be;border-width:0 2px 2px 0;transform:rotate(-45deg);flex:none}
@@ -45,7 +45,7 @@ main{position:relative;min-width:0;min-height:0;overflow:hidden}canvas{display:b
 :focus-visible{outline:2px solid #6cb6ff;outline-offset:1px}
 @media(max-width:700px){#dock{left:8px;right:8px;bottom:8px;gap:7px}#bar{flex-wrap:nowrap;overflow-x:auto;max-width:100%;gap:6px;scrollbar-width:none}#cut{gap:6px;padding:6px;max-width:100%;flex-wrap:nowrap}#cut input{flex:1;min-width:40px;width:auto}#cut output{min-width:62px;font-size:13px}#bar button,#cut button,#views button{flex:none;padding:7px 9px;font-size:13px}#readout{font-size:13px;padding:5px 9px}#info .path{display:none}#taskpanel textarea,#taskpanel input,#taskpanel select{font-size:16px}#colors{gap:6px}#colors button,#colors label{width:25px;height:25px}body{grid-template-columns:1fr;grid-template-rows:62dvh 38dvh}main{order:-1}aside{border:0;border-top:1px solid #343a41}h1{display:none}}
 </style>
-<aside><header><h1>我的 3D 模型</h1><input id="q" type="search" placeholder="搜尋模型或專案" aria-label="搜尋模型或專案"></header><div id="list">載入中…</div></aside>
+<aside><header><h1>我的 3D 模型</h1><input id="q" type="search" placeholder="搜尋模型或專案" aria-label="搜尋模型或專案"><button id="refresh">更新</button></header><div id="list">載入中…</div></aside>
 <main><div id="info" role="status"></div><section id="tasks"><button id="taskbtn" aria-expanded="false" aria-controls="taskpanel">任務</button><div id="taskpanel" hidden></div></section><div id="dock"><div id="notice" role="status" hidden></div><div id="readout" role="status" hidden></div>
 <div id="cut" role="group" aria-label="剖面位置" hidden><button data-axis="0">左右</button><button data-axis="1">前後</button><button data-axis="2">上下</button><input id="cutat" type="range" min="0" max="1000" value="500" aria-label="剖面位置"><output id="cutpos"></output><button id="cutflip">換邊</button></div>
 <div id="colors" role="group" aria-label="模型顏色" hidden></div>

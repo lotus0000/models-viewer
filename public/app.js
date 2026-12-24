@@ -808,7 +808,6 @@ taskBtn.onclick = () => {
   if (!taskPanel.hidden) loadTasks();
 };
 loadTasks();
-setInterval(() => { if (!document.hidden) loadTasks(); }, 20000);
 clearPoints();
 
 q.oninput = render;
@@ -836,7 +835,7 @@ async function loadModels() {
   lastModels = text + plans;
   return true;
 }
-// Pick up changes without a reload. The model on screen is never swapped by itself: you may be measuring it.
+// Pick up changes without a reload. This alone never swaps the model on screen; it only says there is a newer one.
 let refreshing = null;
 function refresh() {
   return (refreshing ||= (async () => {
@@ -856,7 +855,21 @@ function refresh() {
     if (m && printsBox.open) showRecords(m);
   })().finally(() => { refreshing = null; }));
 }
-const quietly = () => { if (!document.hidden) refresh().catch(() => { /* the task button already shows a lost connection */ }); };
+const refreshBtn = $("#refresh");
+refreshBtn.onclick = async () => {
+  refreshBtn.disabled = true;
+  refreshBtn.textContent = "更新中…";
+  let done = "已更新";
+  try {
+    await Promise.all([refresh(), loadTasks(!typing())]);
+    // Pressing the button asks for the latest, so the model on screen may change too.
+    const now = models.find((m) => m.id === current);
+    if (now && now.v !== openModel?.v) open(now);
+  } catch { done = "更新失敗"; }
+  refreshBtn.textContent = done;
+  refreshBtn.title = done === "已更新" ? "" : "連線失敗，登入可能已過期，請重新載入頁面";
+  setTimeout(() => { refreshBtn.disabled = false; refreshBtn.textContent = "更新"; }, 1500);
+};
 
 try {
   await loadModels();
@@ -872,8 +885,6 @@ try {
   current = first?.id;
   render();
   if (first) open(first);
-  setInterval(quietly, 20000);
-  document.addEventListener("visibilitychange", quietly);
 } catch (e) {
   list.textContent = "無法載入清單，請重新整理（登入可能已過期）";
 }

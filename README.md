@@ -39,10 +39,10 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 - `config.json` 的 `lumina`：`library` 是作品庫、`cache` 是縮圖快取、`output` 是 Lumina 的 `output/models`。全部只讀；資料庫先複製再開。
 - 作品庫只有在 Lumina 按「在切片軟體開啟」時才會新增，這類有 3D 彩色預覽。只下載的列印檔從 `output` 收，並留一份在 `versions/prints/`，只有圖片。旁邊放同名的 `.glb` 就有 3D 預覽，放 `.gcode.3mf`（用 `slice.py 檔案.3mf --out versions/prints` 切）就有切片資訊，重啟後生效；`.json` 可加 `label`、`note`，網站上的範例就是這樣放的，刪掉同名檔案再重啟就會消失。
 
-## 列印紀錄與自動更新
+## 列印紀錄與更新
 
 - 紀錄存在 `printlog/log.json`，照片在同一資料夾（不進 git）。照片上傳前會縮小並去掉拍攝位置。AI 用 `model-tasks prints` 讀，`model-tasks list` 也會列出最近一次不合用的模型。`MODELS_PRINTLOG` 可改位置，測試時用。
-- 頁面每 20 秒檢查一次。正在看的模型不會自己換掉，會出現提示讓人選擇載入。「新」和「有新版」是這個瀏覽器還沒打開過的版本。
+- 頁面不會自己更新，按搜尋旁的「更新」才會重抓模型、任務和正在看的模型。「新」和「有新版」是這個瀏覽器還沒打開過的版本。
 
 ## 量尺寸、剖面、版本比較
 
