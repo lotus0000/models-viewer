@@ -9,30 +9,24 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { gunzip as gunzipCallback, gzip as gzipCallback } from "node:zlib";
+import { brotliCompress, brotliDecompress, constants, gunzip as gunzipCallback, gzip as gzipCallback } from "node:zlib";
+import { readLayout } from "./layouts.mjs";
+import { pack, wholeStl } from "./mesh.mjs";
 
 const run = promisify(execFile);
 const gzip = promisify(gzipCallback), gunzip = promisify(gunzipCallback);
+const brotli = (body, quality) => promisify(brotliCompress)(body, { params: { [constants.BROTLI_PARAM_QUALITY]: quality } }), unbrotli = promisify(brotliDecompress);
 const PORT = Number(process.env.MODELS_PORT || 8795);
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), "public");
 const NAMES = path.join(PUBLIC, "..", "names.json");
 const TASKS = process.env.MODEL_TASKS_FILE || path.join(PUBLIC, "..", "tasks.jsonl"); // written by model-tasks.py
 // depth: 1 = <root>/<project>/..., 2 = <root>/<project>/<worktree>/...
-const { roots: ROOTS, hosts, python = "/usr/bin/python3", lumina: LUMINA } = JSON.parse(await readFile(path.join(PUBLIC, "..", "config.json"), "utf8"));
+const { roots: ROOTS, hosts, python = "/usr/bin/python3", openscad = "/opt/homebrew/bin/openscad", lumina: LUMINA } = JSON.parse(await readFile(process.env.MODELS_CONFIG || path.join(PUBLIC, "..", "config.json"), "utf8"));
 const SKIP = new Set(["node_modules", "venv", "__pycache__", "site-packages", "Library"]);
 const HOSTS = new Set([...hosts, `127.0.0.1:${PORT}`, `localhost:${PORT}`]);
-// The version is in the URL, so browsers may keep these files for good.
-const THREE_DIR = path.join(PUBLIC, "../node_modules/three");
-const LIB = `/lib/three-${JSON.parse(await readFile(path.join(THREE_DIR, "package.json"), "utf8")).version}/`;
-const LIB_FILES = {
-  "three.module.js": "build/three.module.js",
-  "three.core.js": "build/three.core.js",
-  "OrbitControls.js": "examples/jsm/controls/OrbitControls.js",
-  "STLLoader.js": "examples/jsm/loaders/STLLoader.js",
-};
 const ORIGINS = new Set([...hosts.map((h) => `https://${h}`), `http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
 const STATUSES = new Set(["todo", "doing", "review", "done"]);
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".json": "application/json" };
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8" };
 
 async function walk(dir, out) {
   let entries;
@@ -41,7 +35,7 @@ async function walk(dir, out) {
     if (e.name.startsWith(".") || SKIP.has(e.name)) return;
     const p = path.join(dir, e.name);
     if (e.isDirectory()) return walk(p, out); // symlinks are neither, so never followed
-    if (e.isFile() && /\.(stl|gcode\.3mf)$/i.test(e.name)) out.push(p);
+    if (e.isFile() && /\.(stl|scad|gcode\.3mf)$/i.test(e.name)) out.push(p);
   }));
 }
 
@@ -50,9 +44,6 @@ async function walk(dir, out) {
 const VERSIONS = process.env.MODELS_VERSIONS || path.join(PUBLIC, "..", "versions");
 const versions = JSON.parse(await readFile(path.join(VERSIONS, "index.json"), "utf8").catch((e) => { if (e.code === "ENOENT") return "{}"; throw e; }));
 const versionId = (hash) => hash.slice(0, 32);
-function wholeStl(b) {
-  return (b.length > 84 && b.length === 84 + 50 * b.readUInt32LE(80)) || /endsolid[^\n]*\s*$/.test(b.subarray(-200).toString("latin1"));
-}
 async function keepVersions(found) {
   let changed = false;
   for (const { file, info } of found) {
@@ -70,6 +61,67 @@ async function keepVersions(found) {
   const index = path.join(VERSIONS, "index.json");
   await writeFile(index + ".new", JSON.stringify(versions, null, 1));
   await rename(index + ".new", index);
+}
+
+// The page gets models as small mesh files, named by content and made once.
+const MESHES = path.join(VERSIONS, "mesh"), making = new Map();
+function meshFile(v) {
+  if (!making.has(v)) making.set(v, makeMesh(v).finally(() => making.delete(v)));
+  return making.get(v);
+}
+async function makeMesh(v) {
+  const file = path.join(MESHES, `${v}.br`);
+  if (await stat(file).catch(() => null)) return file;
+  let stl = await readFile(path.join(VERSIONS, `${v}.stl.gz`)).then(gunzip, () => null);
+  for (const hit of stl ? [] : index.values()) {
+    if (versionOf(hit) !== v) continue;
+    const body = await readFile(hit.file).catch(() => null);
+    if (body && versionId(createHash("sha256").update(body).digest("hex")) === v) { stl = body; break; }
+  }
+  if (!stl) return null;
+  const body = await brotli(pack(stl), 11);
+  await mkdir(MESHES, { recursive: true });
+  await writeFile(file + ".new", body);
+  await rename(file + ".new", file);
+  return file;
+}
+// Make them ahead of time, one by one, so nobody waits for the first view.
+let preparing = false;
+async function prepareMeshes() {
+  if (preparing) return;
+  preparing = true;
+  for (const hit of index.values()) await meshFile(versionOf(hit)).catch((e) => console.error("mesh", hit.file, e.message));
+  preparing = false;
+}
+
+// Assembly places come from the projects' designs and are read again only when a design file changes.
+// If a design can't be read, the last good places stay and the page says so.
+const LAYOUTS = process.env.MODELS_LAYOUTS || path.join(PUBLIC, "..", "layouts"), LAYOUTS_KEPT = path.join(VERSIONS, "layouts.json");
+let layouts = new Map(Object.entries(JSON.parse(await readFile(LAYOUTS_KEPT, "utf8").catch(() => "{}"))));
+async function updateLayouts(scads, root) {
+  const plans = JSON.parse(await readFile(path.join(LAYOUTS, "layouts.json"), "utf8"));
+  const own = (await readdir(LAYOUTS)).map((f) => path.join(LAYOUTS, f));
+  const stamp = async (files) => (await Promise.all(files.sort().map((f) => stat(f).then((s) => `${f}:${s.size}:${s.mtimeMs}`, () => f)))).join("\n");
+  const mine = await stamp(own);
+  let changed = false;
+  const next = new Map(await Promise.all(plans.map(async (plan) => {
+    const { id, title, front, source } = plan, old = layouts.get(id);
+    const tag = createHash("sha256").update(`${mine}\n${await stamp(scads.filter((f) => f.startsWith(path.join(root, source) + path.sep)))}`).digest("hex");
+    if (old?.tag === tag && !(Date.now() - old.failed > 5 * 60000)) return [id, old]; // a failure is tried again later
+    changed = true;
+    try {
+      const { parts, unknown } = await readLayout(plan, { openscad, dir: LAYOUTS, root });
+      return [id, { tag, id, title, front, parts, problem: unknown ? `設計檔有 ${unknown} 個零件還沒對應到模型，沒有顯示` : undefined }];
+    } catch (e) {
+      console.error("layout", id, e.message);
+      return [id, { tag, failed: Date.now(), id, title, front, parts: old?.parts || {}, problem: "讀不到設計檔的排列，目前是上次的位置" }];
+    }
+  })));
+  layouts = next;
+  if (!changed) return;
+  await mkdir(VERSIONS, { recursive: true });
+  await writeFile(LAYOUTS_KEPT + ".new", JSON.stringify(Object.fromEntries(next), null, 1));
+  await rename(LAYOUTS_KEPT + ".new", LAYOUTS_KEPT);
 }
 
 // names.json gives friendly titles and kinds (main/test/old). Files it doesn't know
@@ -254,6 +306,7 @@ function scan() {
         } });
         groups.set(groupOf(file), [...(groups.get(groupOf(file)) || []), next.get(id)]);
       }
+      if (root.depth === 1) await updateLayouts(files.filter((f) => /\.scad$/i.test(f)), root.dir).catch((e) => console.error("layouts", e.message));
       for (const [group, models] of groups) {
         await attachSlices(files.filter((f) => /\.gcode\.3mf$/i.test(f) && groupOf(f) === group), models);
       }
@@ -274,25 +327,43 @@ function scan() {
     }
     await readPictures();
     index = next; scannedAt = Date.now();
+    prepareMeshes();
   })().finally(() => { scanning = null; }));
 }
 
-// Send text gzipped with an ETag: an unchanged file costs the browser one empty 304.
+// Send text compressed with an ETag: an unchanged file costs the browser one empty 304.
 // Compressed copies are kept in memory, newest version of each file only.
-const packed = new Map();
-async function sendCached(req, res, type, key, version, load) {
+const packed = new Map(), FOREVER = "private, max-age=31536000, immutable";
+const encodingFor = (req) => { const a = String(req.headers["accept-encoding"] || ""); return /\bbr\b/.test(a) ? "br" : /\bgzip\b/.test(a) ? "gzip" : ""; };
+async function sendCached(req, res, type, key, version, load, quality = 5) {
   const etag = `W/"${createHash("sha256").update(key + version).digest("hex").slice(0, 20)}"`;
   res.setHeader("etag", etag);
   res.setHeader("vary", "accept-encoding");
   if (String(req.headers["if-none-match"]).split(/,\s*/).includes(etag)) return res.writeHead(304).end();
-  const zip = /\bgzip\b/.test(req.headers["accept-encoding"] || "");
-  let body = zip && packed.get(key)?.etag === etag ? packed.get(key).body : null;
+  const how = encodingFor(req), slot = `${how} ${key}`;
+  let body = packed.get(slot)?.etag === etag ? packed.get(slot).body : null;
   if (!body) {
     body = Buffer.from(await load());
-    if (zip) packed.set(key, { etag, body: (body = await gzip(body)) });
+    if (how) packed.set(slot, { etag, body: (body = await (how === "br" ? brotli(body, quality) : gzip(body))) });
   }
-  res.writeHead(200, { "content-type": type, "content-length": body.length, ...(zip && { "content-encoding": "gzip" }) });
+  res.writeHead(200, { "content-type": type, "content-length": body.length, ...(how && { "content-encoding": how }) });
   res.end(req.method === "HEAD" ? undefined : body);
+}
+// Page files refer to each other by content (?v=...), so browsers keep them until they really change.
+const ASSETS = { "three.js": [], "compare.js": [], "app.js": ["three.js", "compare.js"], "index.html": ["three.js", "app.js"] };
+let assets = null;
+async function asset(name) {
+  const files = Object.keys(ASSETS), tag = (await Promise.all(files.map((f) => stat(path.join(PUBLIC, f))))).map((s) => `${s.size}:${s.mtimeMs}`).join();
+  if (assets?.tag !== tag) {
+    const made = {};
+    for (const f of files) {
+      let text = await readFile(path.join(PUBLIC, f), "utf8");
+      for (const d of ASSETS[f]) text = text.replaceAll(`"/${d}"`, `"/${d}?v=${made[d].hash}"`);
+      made[f] = { text, hash: createHash("sha256").update(text).digest("hex").slice(0, 16) };
+    }
+    assets = { tag, made };
+  }
+  return assets.made[name];
 }
 const attachment = (name) => `attachment; filename*=UTF-8''${encodeURIComponent(name)}`;
 
@@ -388,14 +459,14 @@ http.createServer(async (req, res) => {
     if (url.pathname === "/api/models") {
       await scan();
       const list = [...index.values(), ...pictures.values()].map((hit) => { const { hash, key, ...m } = hit.info; return { ...m, v: versionOf(hit), log: logOf(hit) }; }).sort((a, b) => a.order - b.order || b.mtime - a.mtime);
-      const body = JSON.stringify(list);
+      const body = JSON.stringify({ models: list, layouts: [...layouts.values()].map(({ tag, failed, ...x }) => x) });
       return await sendCached(req, res, "application/json", "models", body, async () => body);
     }
     const photo = url.pathname.match(/^\/api\/photo\/([0-9a-f]{32})\.jpg$/)?.[1];
     if (photo) {
       const file = path.join(PRINTLOG, photo + ".jpg"), s = await stat(file).catch(() => null);
       if (!s) return send(404, "text/plain", "not found");
-      res.writeHead(200, { "content-type": "image/jpeg", "content-length": s.size, "cache-control": "private, max-age=31536000, immutable" });
+      res.writeHead(200, { "content-type": "image/jpeg", "content-length": s.size, "cache-control": FOREVER });
       return createReadStream(file).on("error", () => res.destroy()).pipe(res);
     }
     if (url.pathname === "/api/tasks") {
@@ -408,7 +479,8 @@ http.createServer(async (req, res) => {
         t.log.push({ by: e.by, type: e.type, at: e.at, text: e.text, status: e.status });
         tasks.set(e.task, t);
       }
-      return send(200, "application/json", JSON.stringify([...tasks.values()]));
+      const body = JSON.stringify([...tasks.values()]);
+      return await sendCached(req, res, "application/json", "tasks", body, async () => body);
     }
     const m = url.pathname.match(/^\/api\/model\/([0-9a-f]{16})$/);
     if (m) {
@@ -416,9 +488,6 @@ http.createServer(async (req, res) => {
       const hit = index.get(m[1]);
       const s = hit && await stat(hit.file).catch(() => null);
       if (!s) return send(404, "text/plain", "not found");
-      if (!url.searchParams.has("download")) {
-        return await sendCached(req, res, "model/stl", hit.file, `${s.size}:${s.mtimeMs}`, () => readFile(hit.file));
-      }
       res.writeHead(200, { "content-type": "model/stl", "content-length": s.size, "content-disposition": attachment(path.basename(hit.file)) });
       return createReadStream(hit.file).on("error", () => res.destroy()).pipe(res);
     }
@@ -428,15 +497,23 @@ http.createServer(async (req, res) => {
       const hit = pictures.get(pictureId), file = hit?.files[part];
       const s = file && await stat(file).catch(() => null);
       if (!s) return send(404, "text/plain", "not found");
-      if (part === "glb" || part === "png") return await sendCached(req, res, part === "glb" ? "model/gltf-binary" : "image/png", file, `${s.size}:${s.mtimeMs}`, () => readFile(file));
+      if (part === "glb" || part === "png") {
+        if (url.searchParams.get("v") === versionOf(hit)) res.setHeader("cache-control", FOREVER);
+        return await sendCached(req, res, part === "glb" ? "model/gltf-binary" : "image/png", file, `${s.size}:${s.mtimeMs}`, () => readFile(file));
+      }
       res.writeHead(200, { "content-type": "application/octet-stream", "content-length": s.size, "content-disposition": attachment(part === "gcode" ? hit.name.replace(/\.3mf$/, ".gcode.3mf") : hit.name) });
       return createReadStream(file).on("error", () => res.destroy()).pipe(res);
     }
-    const version = url.pathname.match(/^\/api\/version\/([0-9a-f]{32})$/)?.[1];
-    if (version) {
-      const file = path.join(VERSIONS, `${version}.stl.gz`);
-      if (!(await stat(file).catch(() => null))) return send(404, "text/plain", "not found");
-      return await sendCached(req, res, "model/stl", file, version, async () => gunzip(await readFile(file)));
+    const mesh = url.pathname.match(/^\/api\/mesh\/([0-9a-f]{32})$/)?.[1];
+    if (mesh) {
+      const file = await meshFile(mesh);
+      if (!file) return send(404, "text/plain", "not found");
+      let body = await readFile(file);
+      const how = encodingFor(req);
+      if (how !== "br") body = await unbrotli(body);
+      if (how === "gzip") body = await gzip(body);
+      res.writeHead(200, { "content-type": "application/octet-stream", "content-length": body.length, "cache-control": FOREVER, vary: "accept-encoding", ...(how && { "content-encoding": how }) });
+      return res.end(req.method === "HEAD" ? undefined : body);
     }
     const sliceId = url.pathname.match(/^\/api\/slice\/([0-9a-f]{16})$/)?.[1];
     if (sliceId) {
@@ -447,19 +524,12 @@ http.createServer(async (req, res) => {
       res.writeHead(200, { "content-type": "model/3mf", "content-length": s.size, "content-disposition": attachment(path.basename(file)) });
       return createReadStream(file).on("error", () => res.destroy()).pipe(res);
     }
-    const name = url.pathname.startsWith(LIB) ? url.pathname.slice(LIB.length) : "";
-    const lib = Object.hasOwn(LIB_FILES, name) && LIB_FILES[name];
-    if (lib) {
-      res.setHeader("cache-control", "private, max-age=31536000, immutable");
-      // The page's CSP allows no inline import map, so point "three" at our copy here.
-      return await sendCached(req, res, TYPES[".js"], url.pathname, LIB, async () =>
-        (await readFile(path.join(THREE_DIR, lib), "utf8")).replaceAll("from 'three'", "from './three.module.js'"));
-    }
-    const rel = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
-    if (!/^(index\.html|app\.js|compare\.js|assemblies\.json)$/.test(rel)) return send(404, "text/plain", "not found");
-    const file = path.join(PUBLIC, rel), s = await stat(file);
-    return await sendCached(req, res, TYPES[path.extname(rel)], file, `${s.size}:${s.mtimeMs}:${LIB}`, async () =>
-      (await readFile(file, "utf8")).replaceAll("/lib/three/", LIB));
+    const name = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
+    if (!Object.hasOwn(ASSETS, name)) return send(404, "text/plain", "not found");
+    if (name === "index.html") scan().catch(() => {}); // the page asks for the list next
+    const { text, hash } = await asset(name);
+    if (url.searchParams.get("v") === hash) res.setHeader("cache-control", FOREVER);
+    return await sendCached(req, res, TYPES[path.extname(name)], name, hash, async () => text, 11);
   } catch (e) {
     console.error(new Date().toISOString(), req.url, e.message);
     if (!res.headersSent) send(500, "text/plain", "error"); else res.destroy();

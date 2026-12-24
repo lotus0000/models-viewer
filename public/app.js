@@ -1,7 +1,4 @@
-import * as THREE from "/lib/three/three.module.js";
-import { OrbitControls } from "/lib/three/OrbitControls.js";
-import { STLLoader } from "/lib/three/STLLoader.js";
-import { area, split, volume } from "/compare.js";
+import * as THREE from "/three.js";
 
 const $ = (s) => document.querySelector(s);
 const main = $("main"), info = $("#info"), list = $("#list"), q = $("#q");
@@ -19,8 +16,11 @@ scene.add(new THREE.HemisphereLight(0xffffff, 0x59626c, 1.8), camera);
 const lamp = new THREE.DirectionalLight(0xffffff, 1.8);
 lamp.position.set(-1, 1, 1);
 camera.add(lamp);
-const controls = new OrbitControls(camera, renderer.domElement);
-const draw = () => renderer.render(scene, camera);
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+// Many changes in one frame cost one drawing.
+let due = 0;
+const drawNow = () => { cancelAnimationFrame(due); due = 0; renderer.render(scene, camera); };
+const draw = () => { due ||= requestAnimationFrame(drawNow); };
 controls.addEventListener("change", draw);
 new ResizeObserver(() => {
   const { clientWidth: w, clientHeight: h } = main;
@@ -28,7 +28,7 @@ new ResizeObserver(() => {
   renderer.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  draw();
+  drawNow(); // resizing clears the picture
 }).observe(main);
 
 // Models are in mm; the page shows cm.
@@ -132,11 +132,28 @@ function printInfo(m) {
   ];
 }
 
-async function loadGeometry(m, url = "/api/model/" + m.id) {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(r.status === 404 ? "檔案已不存在，請重新整理" : "伺服器錯誤 " + r.status);
-  const geo = new STLLoader().parse(await r.arrayBuffer());
+// Shapes already loaded stay in memory, so going back to a model or opening an assembly is instant.
+const shapes = new Map();
+function loadGeometry(v) {
+  const had = shapes.get(v);
+  shapes.delete(v); // move to the end: the front is the longest unused
+  const shape = had || fetchGeometry(v);
+  shapes.set(v, shape);
+  if (!had) shape.catch(() => shapes.delete(v));
+  if (shapes.size > 60) shapes.delete(shapes.keys().next().value);
+  return shape;
+}
+async function fetchGeometry(v) {
+  const r = await fetch("/api/mesh/" + v);
+  if (!r.ok) throw new Error(r.status === 404 ? "檔案已更新或不存在，請按「更新」" : "伺服器錯誤 " + r.status);
+  const buffer = await r.arrayBuffer(), [count, triangles] = new Uint32Array(buffer, 0, 2), end = 8 + count * 12;
+  const points = new Float32Array(buffer, 8, count * 3), order = new (count > 65535 ? Uint32Array : Uint16Array)(buffer, end, triangles * 3);
+  const p = new Float32Array(triangles * 9);
+  for (let i = 0; i < order.length; i++) for (let k = 0; k < 3; k++) p[i * 3 + k] = points[order[i] * 3 + k];
+  const geo = new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(p, 3));
+  geo.computeVertexNormals();
   geo.computeBoundingBox();
+  geo.computeBoundingSphere();
   if (!(geo.boundingBox.getSize(new THREE.Vector3()).length() > 0)) throw new Error("模型是空的");
   return geo;
 }
@@ -151,7 +168,7 @@ function solid(geometry, userData) {
 }
 // Lumina's colour preview (GLB: metres, Y up) as parts in mm, Z up. Only what Lumina writes is supported.
 async function loadPicture(m) {
-  const r = await fetch(`/api/picture/${m.id}.${m.picture}`);
+  const r = await fetch(`/api/picture/${m.id}.${m.picture}?v=${m.v}`);
   if (!r.ok) throw new Error(r.status === 404 ? "檔案已不存在，請重新整理" : "伺服器錯誤 " + r.status);
   const texture = async (blob) => {
     const t = new THREE.Texture(await createImageBitmap(blob));
@@ -188,7 +205,7 @@ async function loadPicture(m) {
   }));
 }
 // One group for a single model or a whole assembly.
-const ALONE = [{ at: [0, 0, 0], rot: [0, 0, 0], apart: [0, 0, 0] }];
+const ALONE = [{ at: [0, 0, 0], rot: [1, 0, 0, 0, 1, 0, 0, 0, 1], apart: [0, 0, 0] }];
 async function build(m) {
   if (m.picture) {
     const group = new THREE.Group();
@@ -201,12 +218,13 @@ async function build(m) {
     return group;
   }
   const parts = m.parts || [{ model: m, places: ALONE }];
-  const geos = await Promise.all(parts.map((p) => loadGeometry(p.model)));
+  const geos = await Promise.all(parts.map((p) => loadGeometry(p.model.v)));
   const group = new THREE.Group();
   parts.forEach((p, kind) => {
     for (const place of p.places) {
       const x = solid(geos[kind], { kind, place, model: p.model });
-      x.rotation.set(...place.rot.map(THREE.MathUtils.degToRad));
+      const [a, b, c, d, e, f, g, h, i] = place.rot;
+      x.setRotationFromMatrix(new THREE.Matrix4().set(a, b, c, 0, d, e, f, 0, g, h, i, 0, 0, 0, 0, 1));
       group.add(x);
     }
   });
@@ -259,6 +277,14 @@ renderer.domElement.addEventListener("pointerup", (e) => {
   if (shown.userData.assembly) choose(probe(e)?.mesh || null);
 });
 
+// Double click: a part of an assembly opens, anything else puts the view back.
+const resetView = () => { if (shown) view(openModel?.picture ? "top" : "iso"); };
+renderer.domElement.addEventListener("dblclick", (e) => {
+  if (measuring || !shown) return;
+  const part = shown.userData.assembly && probe(e)?.mesh;
+  if (part) open(part.userData.model); else resetView();
+});
+
 // Section: hide everything on one side of a plane. Positions are in the centred view, in mm.
 const cut = { on: false, axis: 2, at: 0.5, flip: false }, plane = new THREE.Plane();
 const cutLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffffff }));
@@ -286,14 +312,19 @@ function applyCut() {
   }
   const lines = [];
   if (cut.on) {
-    const v = [0, 1, 2].map(() => new THREE.Vector3());
     for (const x of solids()) {
-      const p = x.geometry.attributes.position;
-      for (let i = 0; i < p.count; i += 3) {
-        const d = v.map((q, k) => q.fromBufferAttribute(p, i + k).applyMatrix4(x.matrixWorld).getComponent(cut.axis) - at);
+      const p = x.geometry.attributes.position.array, e = x.matrixWorld.elements, row = cut.axis;
+      const [ex, ey, ez] = [e[row], e[row + 4], e[row + 8]], shift = e[row + 12] - at;
+      for (let i = 0; i < p.length; i += 9) {
+        const da = p[i] * ex + p[i + 1] * ey + p[i + 2] * ez + shift, db = p[i + 3] * ex + p[i + 4] * ey + p[i + 5] * ez + shift, dc = p[i + 6] * ex + p[i + 7] * ey + p[i + 8] * ez + shift;
+        if (da >= 0 === db >= 0 && db >= 0 === dc >= 0) continue; // most triangles are not on the plane
+        const d = [da, db, dc];
         for (let k = 0; k < 3; k++) {
           const n = (k + 1) % 3;
-          if (d[k] >= 0 !== d[n] >= 0) lines.push(...v[k].clone().lerp(v[n], d[k] / (d[k] - d[n])));
+          if (d[k] >= 0 === d[n] >= 0) continue;
+          const t = d[k] / (d[k] - d[n]), a = i + k * 3, b = i + n * 3;
+          const [px, py, pz] = [0, 1, 2].map((c) => p[a + c] + (p[b + c] - p[a + c]) * t);
+          for (let r = 0; r < 3; r++) lines.push(e[r] * px + e[r + 4] * py + e[r + 8] * pz + e[r + 12]);
         }
       }
     }
@@ -307,7 +338,8 @@ const changeCut = (change) => { Object.assign(cut, change); clearPoints(); apply
 const makeRoom = () => { const box = info.querySelector("details"); if (box && innerWidth <= 700) box.open = false; };
 $("#section").onclick = () => { changeCut({ on: !cut.on }); if (cut.on) makeRoom(); };
 $("#cutflip").onclick = () => changeCut({ flip: !cut.flip });
-$("#cutat").oninput = (e) => changeCut({ at: e.target.value / 1000 });
+let sliding = 0;
+$("#cutat").oninput = (e) => { sliding ||= requestAnimationFrame(() => { sliding = 0; changeCut({ at: e.target.value / 1000 }); }); };
 for (const b of document.querySelectorAll("[data-axis]")) b.onclick = () => changeCut({ axis: Number(b.dataset.axis) });
 
 // Measuring: two clicks give a distance. Clicks near a corner, or near a section outline, snap to it.
@@ -402,7 +434,7 @@ async function compare(m, v, out) {
   const mine = ++token;
   out.replaceChildren(el("small", { textContent: "比較中…" }));
   try {
-    const [now, old] = await Promise.all([loadGeometry(m), loadGeometry(m, "/api/version/" + v.id)]);
+    const [now, old, { area, split, volume }] = await Promise.all([loadGeometry(m.v), loadGeometry(v.id), import("/compare.js")]);
     if (mine !== token) return;
     const a = now.attributes.position.array, b = old.attributes.position.array;
     const size = (g) => g.boundingBox.getSize(new THREE.Vector3()), sa = size(now), sb = size(old);
@@ -481,9 +513,8 @@ async function open(m) {
   $("#measure").hidden = $("#section").hidden = flat;
   if (flat) { setMeasuring(false); cut.on = false; }
   apartBtn.setAttribute("aria-pressed", false);
-  put(null);
   try {
-    const group = await build(m);
+    const group = await build(m); // the previous model stays on screen until this one is ready
     if (mine !== token) return dispose(group);
     openSize = group.userData.size;
     group.userData.assembly = Boolean(m.parts);
@@ -493,7 +524,9 @@ async function open(m) {
     markSeen(m);
     view(m.picture ? "top" : "iso");
   } catch (e) {
-    if (mine === token) info.textContent = `打不開 ${m.label}：${e.message}`;
+    if (mine !== token) return;
+    put(null);
+    info.textContent = `打不開 ${m.label}：${e.message}`;
   }
 }
 function pictureInfo(m) {
@@ -514,6 +547,7 @@ function partInfo(m) {
     return b;
   });
   return [el("small", { textContent: "點畫面上的零件看名稱，點下面的按鈕打開零件" }),
+    ...(m.problem ? [el("small", { className: "warn", textContent: m.problem })] : []),
     ...(m.missing.length ? [el("small", { className: "warn", textContent: `缺少 ${m.missing.length} 種零件：${m.missing.join("、")}` })] : []), ...buttons];
 }
 
@@ -525,7 +559,7 @@ try { saved = JSON.parse(localStorage.getItem("folders")) || {}; } catch { /* st
 // Thumbnails are drawn here once, in white, and kept in this browser until the file changes.
 // CSS adds the chosen colour, so changing it needs no redraw.
 const thumbKey = (m) => "thumb:" + m.id, waiting = new Map();
-let studio = null, drawing = false;
+let studio = null, drawing = false, ready = false; // ready: the first model is up, so thumbnails may take their turn
 const watcher = new IntersectionObserver((entries) => {
   for (const e of entries) {
     const id = e.target.parentElement.dataset.id;
@@ -546,7 +580,7 @@ function thumb(m) {
   return box;
 }
 async function drawThumbs() {
-  if (drawing) return;
+  if (drawing || !ready) return;
   drawing = true;
   while (waiting.size) {
     const [id, m] = waiting.entries().next().value;
@@ -601,6 +635,7 @@ function item(m) {
   const b = el("button", { onclick: () => open(models.find((x) => x.id === m.id) || m), title: m.parts ? "" : `${m.source} · ${m.file}` }, thumb(m),
     el("span", {}, m.label, ...tags, el("small", { textContent: m.parts ? `${m.parts.reduce((n, p) => n + p.places.length, 0)} 件` : t })));
   b.dataset.id = m.id;
+  b.onpointerenter = () => { if (!m.picture) for (const p of m.parts || [{ model: m }]) loadGeometry(p.model.v).catch(() => {}); }; // likely the next one
   b.setAttribute("aria-current", m.id === current);
   return b;
 }
@@ -815,14 +850,13 @@ q.oninput = render;
 const notice = $("#notice");
 let lastModels = "";
 async function loadModels() {
-  const [text, plans] = await Promise.all([
-    fetch("/api/models").then((r) => { if (!r.ok) throw new Error(r.status); return r.text(); }),
-    fetch("/assemblies.json").then((r) => (r.ok ? r.text() : "[]")),
-  ]);
-  if (text + plans === lastModels) return false;
-  const found = JSON.parse(text);
+  const r = await fetch("/api/models");
+  if (!r.ok) throw new Error(r.status);
+  const text = await r.text();
+  if (text === lastModels) return false;
+  const { models: found, layouts } = JSON.parse(text);
   // An assembly is a list of places for models we already have.
-  const assemblies = JSON.parse(plans).map((a) => {
+  const assemblies = layouts.map((a) => {
     const parts = [], missing = [];
     for (const [stem, places] of Object.entries(a.parts)) {
       const mine = found.filter((m) => m.title === a.title && m.stem === stem && m.kind !== "old");
@@ -832,7 +866,7 @@ async function loadModels() {
     return { ...a, parts, missing, label: "組裝圖", kind: "main", v: JSON.stringify(parts.map((p) => [p.model.v, p.places])), mtime: Math.max(...parts.map((p) => p.model.mtime)) };
   }).filter((a) => a.parts.length);
   models = [...assemblies, ...found];
-  lastModels = text + plans;
+  lastModels = text;
   return true;
 }
 // Pick up changes without a reload. This alone never swaps the model on screen; it only says there is a newer one.
@@ -867,9 +901,25 @@ refreshBtn.onclick = async () => {
     if (now && now.v !== openModel?.v) open(now);
   } catch { done = "更新失敗"; }
   refreshBtn.textContent = done;
-  refreshBtn.title = done === "已更新" ? "" : "連線失敗，登入可能已過期，請重新載入頁面";
+  refreshBtn.title = done === "已更新" ? "快速鍵 R" : "連線失敗，登入可能已過期，請重新載入頁面";
   setTimeout(() => { refreshBtn.disabled = false; refreshBtn.textContent = "更新"; }, 1500);
 };
+
+// Keys, for a computer. They stay out of the way while typing.
+function step(by) {
+  const all = [...list.querySelectorAll("button")].filter((b) => !b.closest("details:not([open])")), at = all.findIndex((b) => b.dataset.id === current);
+  const next = all[at < 0 ? 0 : at + by];
+  if (next) { next.click(); next.scrollIntoView({ block: "nearest" }); }
+}
+const press = (id) => () => { const b = $(id); if (!b.hidden) b.click(); };
+const KEYS = { ArrowDown: () => step(1), ArrowUp: () => step(-1), "/": () => q.focus(), 0: resetView, m: press("#measure"), s: press("#section"), a: press("#apart"), r: press("#refresh"),
+  ...Object.fromEntries(["iso", "top", "bottom", "front", "side"].map((v, i) => [i + 1, () => { if (shown) view(v); }])) };
+addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || printsBox.open) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { if (e.key === "Escape" && e.target === q) { q.value = ""; render(); q.blur(); } return; }
+  const act = KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+  if (act) { e.preventDefault(); act(); }
+});
 
 try {
   await loadModels();
@@ -884,7 +934,9 @@ try {
   }
   current = first?.id;
   render();
-  if (first) open(first);
+  if (first) await open(first);
+  ready = true;
+  drawThumbs();
 } catch (e) {
   list.textContent = "無法載入清單，請重新整理（登入可能已過期）";
 }

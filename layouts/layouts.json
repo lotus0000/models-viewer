@@ -1,0 +1,13 @@
+[
+  {"id": "asm-drawer", "title": "手把抽屜收納", "scad": "drawer.scad", "source": "gaming-drawer-organizer", "parts": {
+    "dualsense_contour_168": "dualsense", "switch_pro_contour_168": "switch_pro", "switch2_pro_contour_168": "switch2_pro",
+    "xbox_contour_168": "xbox", "portal_contour_left": "portal_left", "portal_contour_right": "portal_right", "connector": "connector"
+  }},
+  {"id": "asm-desk", "title": "桌面擋線板", "scad": "desk.scad", "source": "gaming-drawer-organizer", "front": [0, 1, 0], "parts": {
+    "panel_left": "panel_left", "panel_center": "panel_center", "panel_right": "panel_right",
+    "splice": "splice", "bracket": "bracket", "pressure_pad": "pressure_pad"
+  }},
+  {"id": "asm-swatch", "title": "Lumina 色卡盒", "scad": "swatch.scad", "source": "Lumina-Layers", "parts": {
+    "swatch_box_body": "box", "swatch_box_lid": null
+  }}
+]

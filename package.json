@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "engines": { "node": ">=22" },
-  "scripts": { "start": "node server.mjs" },
-  "dependencies": { "three": "0.188.0" }
+  "scripts": {
+    "start": "node --optimize-for-size --max-semi-space-size=1 server.mjs",
+    "build": "esbuild three-entry.js --bundle --format=esm --minify --legal-comments=inline --outfile=public/three.js",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": { "esbuild": "0.28.2", "puppeteer-core": "26.3.0", "three": "0.188.0" }
 }

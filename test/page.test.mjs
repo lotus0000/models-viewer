@@ -1,0 +1,124 @@
+// The page in a real (hidden) Chrome.
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { after, before, test } from "node:test";
+import puppeteer from "puppeteer-core";
+import { box, design, nextScan, site } from "./site.mjs";
+
+const chrome = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const skip = !existsSync(chrome) && "Chrome is not installed";
+let s, browser, page, problems = [];
+const settle = (ms = 150) => new Promise((r) => setTimeout(r, ms));
+const text = (sel) => page.$eval(sel, (e) => e.textContent);
+const until = (f, ...args) => page.waitForFunction(f, { timeout: 8000, polling: 50 }, ...args);
+const shows = (words) => until((w) => document.querySelector("#info").textContent.includes(w), words);
+const choose = (name) => page.evaluate((n) => [...document.querySelectorAll("#list button")].find((b) => b.innerText.startsWith(n)).click(), name);
+const pressed = (sel) => page.$eval(sel, (e) => e.getAttribute("aria-pressed"));
+// Is there something drawn that is not the background?
+async function drawn(p = page) {
+  const png = await (await p.$("canvas")).screenshot({ encoding: "base64" });
+  return p.evaluate(async (b) => {
+    const image = await createImageBitmap(await (await fetch("data:image/png;base64," + b).catch(() => ({ blob: () => new Blob([Uint8Array.from(atob(b), (c) => c.charCodeAt(0))]) }))).blob());
+    const c = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }).getContext("2d");
+    c.drawImage(image, 0, 0);
+    const at = c.getImageData(image.width / 2, image.height * 0.45, 1, 1).data, corner = c.getImageData(image.width - 3, image.height - 3, 1, 1).data;
+    return Math.abs(at[0] - corner[0]) + Math.abs(at[1] - corner[1]) + Math.abs(at[2] - corner[2]) > 30;
+  }, png);
+}
+async function visit(viewport) {
+  const p = await (await browser.createBrowserContext()).newPage();
+  await p.setViewport(viewport);
+  p.on("pageerror", (e) => problems.push(e.message));
+  await p.evaluateOnNewDocument(() => { window.timers = 0; const real = window.setInterval; window.setInterval = (...a) => { window.timers++; return real(...a); }; });
+  await p.goto(s.url, { waitUntil: "networkidle0" });
+  await p.waitForFunction(() => /長 /.test(document.querySelector("#info").textContent));
+  return p;
+}
+before(async () => {
+  if (skip) return;
+  s = await site();
+  browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"] });
+  page = await visit({ width: 1200, height: 800 });
+});
+after(async () => { await browser?.close(); await s?.close(); });
+
+test("opens the newest model, draws it, and never checks by itself", { skip }, async () => {
+  assert.match(await text("#info"), /長 4\.00 × 寬 3\.00 × 高 0\.50 cm/);
+  assert.equal(await drawn(), true);
+  assert.equal(await page.evaluate(() => window.timers), 0);
+});
+test("thumbnails appear for every model in the open folder", { skip }, async () => {
+  await until(() => [...document.querySelectorAll("#list .thumb i")].every((i) => i.style.backgroundImage));
+});
+test("the assembly comes apart and its parts open", { skip }, async () => {
+  await choose("組裝圖");
+  await shows("高 0.80 cm");
+  assert.equal(await page.$$eval("#info button[data-id]", (b) => b.length), 2);
+  await page.click("#apart");
+  assert.equal(await pressed("#apart"), "true");
+  await page.evaluate(() => document.querySelector("#info button[data-id]").click());
+  await shows("base");
+});
+test("keys: next model, views, section, measure, search", { skip }, async () => {
+  const before = await page.evaluate(() => location.hash);
+  await page.keyboard.press("ArrowDown");
+  await until((h) => location.hash !== h, before);
+  await page.keyboard.press("ArrowUp");
+  await until((h) => location.hash === h, before);
+  await page.keyboard.press("2");
+  await page.keyboard.press("s");
+  assert.equal(await pressed("#section"), "true");
+  assert.match(await text("#cutpos"), /0\.25 cm/);
+  await page.$eval("#cutat", (e) => { e.value = 1000; e.dispatchEvent(new Event("input")); });
+  await until(() => document.querySelector("#cutpos").textContent === "0.50 cm");
+  await page.keyboard.press("s");
+  await page.keyboard.press("m");
+  assert.equal(await pressed("#measure"), "true");
+  await page.keyboard.press("m");
+  await page.keyboard.press("/");
+  await page.keyboard.type("lid");
+  await until(() => document.querySelectorAll("#list button").length === 1);
+  await page.keyboard.press("Escape");
+  await until(() => document.querySelectorAll("#list button").length === 3);
+});
+test("measuring two points gives a distance", { skip }, async () => {
+  await choose("base");
+  await shows("高 0.50 cm");
+  await page.keyboard.press("2"); // from above
+  await page.click("#measure");
+  const { x, y, width, height } = await (await page.$("canvas")).boundingBox();
+  await page.mouse.click(x + width / 2 - 60, y + height / 2);
+  assert.match(await text("#readout"), /這裡厚 0\.500 cm/);
+  await page.mouse.click(x + width / 2 + 60, y + height / 2);
+  assert.match(await text("#readout"), /距離 \d\.\d+ cm/);
+  await page.click("#measure");
+});
+test("the refresh button brings new versions, moved parts and lets versions be compared", { skip }, async () => {
+  await nextScan();
+  await s.put("projects/demo/base.stl", box(40, 30, 7), 30);
+  await s.put("projects/demo/design.scad", design(7), 30);
+  await page.click("#refresh");
+  await shows("高 0.70 cm");
+  await page.select("#info select", "0");
+  await shows("外框 4.000 × 3.000 × 0.500 → 4.000 × 3.000 × 0.700 cm");
+  await choose("組裝圖");
+  await shows("高 1.00 cm");
+});
+test("double click on a part opens it", { skip }, async () => {
+  const { x, y, width, height } = await (await page.$("canvas")).boundingBox();
+  await page.mouse.click(x + width / 2, y + height / 2, { count: 2 });
+  await shows("demo｜lid");
+});
+test("on a phone the details start closed and nothing sticks out", { skip }, async () => {
+  const phone = await visit({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+  assert.equal(await phone.$eval("#info details", (d) => d.open), false);
+  assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  assert.equal(await drawn(phone), true);
+  await phone.close();
+});
+test("without a connection the button says so", { skip }, async () => {
+  await s.stop();
+  await page.click("#refresh");
+  await until(() => document.querySelector("#refresh").textContent === "更新失敗");
+});
+test("the page reported no errors", { skip }, () => assert.deepEqual(problems, []));

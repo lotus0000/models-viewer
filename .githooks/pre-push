@@ -1,0 +1,3 @@
+#!/bin/sh
+# Every push runs the tests first. Turn on once with: git config core.hooksPath .githooks
+exec npm test --silent

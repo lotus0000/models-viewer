@@ -1,11 +1,10 @@
 <!doctype html><html lang="zh-Hant"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>我的 3D 模型</title>
+<link rel="icon" href="data:,">
+<link rel="modulepreload" href="/three.js">
 <link rel="modulepreload" href="/app.js">
-<link rel="modulepreload" href="/compare.js">
-<link rel="modulepreload" href="/lib/three/three.module.js">
-<link rel="modulepreload" href="/lib/three/three.core.js">
-<link rel="modulepreload" href="/lib/three/OrbitControls.js">
-<link rel="modulepreload" href="/lib/three/STLLoader.js">
+<link rel="preload" as="fetch" href="/api/models" crossorigin>
+<link rel="preload" as="fetch" href="/api/tasks" crossorigin>
 <style>
 *{box-sizing:border-box}body{margin:0;height:100dvh;display:grid;grid-template-columns:320px 1fr;font:15px/1.45 system-ui,"PingFang TC",sans-serif;background:#1b1e22;color:#e8eaed}
 aside{display:flex;flex-direction:column;min-height:0;border-right:1px solid #343a41}
@@ -45,10 +44,10 @@ main{position:relative;min-width:0;min-height:0;overflow:hidden}canvas{display:b
 :focus-visible{outline:2px solid #6cb6ff;outline-offset:1px}
 @media(max-width:700px){#dock{left:8px;right:8px;bottom:8px;gap:7px}#bar{flex-wrap:nowrap;overflow-x:auto;max-width:100%;gap:6px;scrollbar-width:none}#cut{gap:6px;padding:6px;max-width:100%;flex-wrap:nowrap}#cut input{flex:1;min-width:40px;width:auto}#cut output{min-width:62px;font-size:13px}#bar button,#cut button,#views button{flex:none;padding:7px 9px;font-size:13px}#readout{font-size:13px;padding:5px 9px}#info .path{display:none}#taskpanel textarea,#taskpanel input,#taskpanel select{font-size:16px}#colors{gap:6px}#colors button,#colors label{width:25px;height:25px}body{grid-template-columns:1fr;grid-template-rows:62dvh 38dvh}main{order:-1}aside{border:0;border-top:1px solid #343a41}h1{display:none}}
 </style>
-<aside><header><h1>我的 3D 模型</h1><input id="q" type="search" placeholder="搜尋模型或專案" aria-label="搜尋模型或專案"><button id="refresh">更新</button></header><div id="list">載入中…</div></aside>
+<aside><header><h1>我的 3D 模型</h1><input id="q" type="search" placeholder="搜尋模型或專案" aria-label="搜尋模型或專案"><button id="refresh" title="快速鍵 R">更新</button></header><div id="list">載入中…</div></aside>
 <main><div id="info" role="status"></div><section id="tasks"><button id="taskbtn" aria-expanded="false" aria-controls="taskpanel">任務</button><div id="taskpanel" hidden></div></section><div id="dock"><div id="notice" role="status" hidden></div><div id="readout" role="status" hidden></div>
 <div id="cut" role="group" aria-label="剖面位置" hidden><button data-axis="0">左右</button><button data-axis="1">前後</button><button data-axis="2">上下</button><input id="cutat" type="range" min="0" max="1000" value="500" aria-label="剖面位置"><output id="cutpos"></output><button id="cutflip">換邊</button></div>
 <div id="colors" role="group" aria-label="模型顏色" hidden></div>
-<div id="views" role="group" aria-label="視角" hidden><button data-v="iso">斜角</button><button data-v="top">上面</button><button data-v="bottom">下面</button><button data-v="front">正面</button><button data-v="side">側面</button></div>
-<div id="bar"><button id="viewbtn" aria-expanded="false" aria-controls="views">視角</button><button id="measure" aria-pressed="false">量尺寸</button><button id="section" aria-pressed="false" aria-controls="cut">剖面</button><button id="apart" aria-pressed="false" hidden>拆開</button><button id="colorbtn" aria-expanded="false" aria-controls="colors"><i></i>顏色</button></div></div></main><dialog id="prints" aria-label="列印紀錄"></dialog>
+<div id="views" role="group" aria-label="視角" hidden><button data-v="iso" title="快速鍵 1">斜角</button><button data-v="top" title="快速鍵 2">上面</button><button data-v="bottom" title="快速鍵 3">下面</button><button data-v="front" title="快速鍵 4">正面</button><button data-v="side" title="快速鍵 5">側面</button></div>
+<div id="bar"><button id="viewbtn" aria-expanded="false" aria-controls="views">視角</button><button id="measure" title="快速鍵 M" aria-pressed="false">量尺寸</button><button id="section" title="快速鍵 S" aria-pressed="false" aria-controls="cut">剖面</button><button id="apart" title="快速鍵 A" aria-pressed="false" hidden>拆開</button><button id="colorbtn" aria-expanded="false" aria-controls="colors"><i></i>顏色</button></div></div></main><dialog id="prints" aria-label="列印紀錄"></dialog>
 <script type="module" src="/app.js"></script></html>

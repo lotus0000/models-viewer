@@ -21,10 +21,27 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 - 模型檔案一律唯讀。網頁只能新增任務、留言和改狀態，記為「主人」，並透過 `model-tasks.py` 寫入，和 AI 共用同一個檔案鎖。
 - 寫入只接受本站 `Origin` 的 JSON 請求。登入驗證靠 Cloudflare Access。
 - 列印資訊讀自同專案的 `<STL 檔名>_*.gcode.3mf`；切片檔比 STL 舊時會提醒重新切片。同一個模型可以有多個切片檔（例如 1 件和 16 件）。
-- 3D 程式的網址含版本號，瀏覽器長期保留；頁面和 STL 用 ETag 檢查，沒變就不重傳；文字和 STL 以 gzip 傳送。
-- 組裝圖的零件位置寫在 `public/assemblies.json`：`at` 是位置（mm）、`rot` 是角度、`apart` 是拆開時的位移。位置抄自各專案的組裝設計，**專案改了排列或尺寸，這裡要一起改**。零件改名或刪除時，頁面會列出缺少的零件。
+- 模型在伺服器先轉成小檔（`mesh.mjs`，約為原本傳輸量的三分之一），以內容命名存在 `versions/mesh/`，瀏覽器永久保留。`three.js`、`app.js` 的網址帶內容碼，改了才會重抓。文字以 brotli 或 gzip 傳送，沒變就不重傳。
+- `public/three.js` 是打包好的 three.js，只含頁面用到的部分。要多用一個 three 功能時，加到 `three-entry.js` 再執行 `npm run build`。
+- 組裝圖的零件位置由伺服器直接讀專案的 OpenSCAD 設計檔，見下面「組裝圖同步」。零件改名或刪除時，頁面會列出缺少的零件。
 - 縮圖由瀏覽器畫一次後存在本機，模型檔更新才重畫。
 - `config.json` 的 `python` 可指定執行 `model-tasks.py` 的 Python（3.9 以上）。
+
+## 組裝圖同步
+
+- `layouts/layouts.json` 列出每張組裝圖的零件：STL 檔名對應設計檔的 `part` 名稱（用來扣掉列印時的擺放方向）。
+- `layouts/*.scad` 引入專案設計檔，把每個零件換成記號方塊；`layouts.mjs` 從 OpenSCAD 匯出的結構讀出位置，不計算形狀，也不改專案。
+- 設計檔有變才重讀，下次讀清單就會更新。讀不到時保留上次的位置並在頁面提醒；設計新增了還沒對應的零件也會提醒。
+- 只同步位置。零件形狀仍來自 STL，改設計後要重新匯出 STL。
+- 色卡盒的設計檔沒有組裝圖，盒蓋位置照 `generate_swatch_box.py` 的公式，用 `swatch_box.scad` 的尺寸計算。兩個檔案的尺寸要一致。
+
+## 測試
+
+`npm test` 會在暫存資料夾開一份假的網站，檢查伺服器、模型轉檔、組裝同步，並用隱藏的 Chrome 操作網頁（含手機版面），不會動到正式資料。執行一次 `git config core.hooksPath .githooks` 後，每次 push 前會自動測試。
+
+## 快速鍵
+
+↑↓ 換模型、1–5 視角、0 回到預設視角、M 量尺寸、S 剖面、A 拆開、R 更新、/ 搜尋。雙擊組裝圖的零件會打開它，雙擊其他地方回到預設視角。
 
 ## 任務顯示規則
 
@@ -32,7 +49,7 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 - 點資料夾：顯示整個資料夾的任務。
 - 「看全部」：顯示所有任務。
 
-正式環境由 LaunchAgent `com.lotus.models-viewer` 執行。改 `server.mjs` 後要重新啟動；改 `public/` 只要重新整理網頁。
+正式環境由 LaunchAgent `com.lotus.models-viewer` 執行。改 `server.mjs` 後（或 `mesh.mjs`、`layouts.mjs`）要重新啟動；改 `public/` 或 `layouts/` 不用。`package.json` 的 `start` 帶有省記憶體的參數，LaunchAgent 用同一組。
 
 ## Lumina 疊色
 
