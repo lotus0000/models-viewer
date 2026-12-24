@@ -2,9 +2,9 @@
 // Run by launchd through node@22, which has macOS permission for the external SSD.
 import http from "node:http";
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -296,13 +296,49 @@ async function sendCached(req, res, type, key, version, load) {
 }
 const attachment = (name) => `attachment; filename*=UTF-8''${encodeURIComponent(name)}`;
 
-async function readBody(req) {
+async function readBody(req, limit = 20000) {
   let body = "";
   for await (const chunk of req.setEncoding("utf8")) {
     body += chunk;
-    if (body.length > 20000) throw new Error("body too large");
+    if (body.length > limit) throw new Error("body too large");
   }
   return JSON.parse(body);
+}
+// What came out of the printer: result, note and photos, written on the page by the owner.
+// model-tasks.py reads the same file, so the AIs can see it.
+const PRINTLOG = process.env.MODELS_PRINTLOG || path.join(PUBLIC, "..", "printlog");
+const printlog = JSON.parse(await readFile(path.join(PRINTLOG, "log.json"), "utf8").catch((e) => { if (e.code === "ENOENT") return "{}"; throw e; }));
+const RESULTS = new Set(["good", "adjust", "failed"]);
+const logKey = (hit) => hit.info.key || `${hit.info.title}/${hit.info.id}`;
+const logOf = (hit) => (Object.hasOwn(printlog, logKey(hit)) ? printlog[logKey(hit)] : []);
+const versionOf = (hit) => (hit.sha || hit.info.hash).slice(0, 32);
+let saving = Promise.resolve();
+const saveLog = () => (saving = saving.catch(() => {}).then(async () => {
+  const file = path.join(PRINTLOG, "log.json");
+  await mkdir(PRINTLOG, { recursive: true });
+  await writeFile(file + ".new", JSON.stringify(printlog, null, 1));
+  await rename(file + ".new", file);
+}));
+async function addPrint(hit, body) {
+  const text = String(body.text ?? "").trim().slice(0, 4000), given = Array.isArray(body.photos) ? body.photos : [];
+  if (!RESULTS.has(body.result)) return "請選結果";
+  if (given.length > 4) return "一次最多 4 張照片";
+  const photos = given.map((p) => Buffer.from(String(p), "base64"));
+  if (photos.some((p) => p.length < 100 || p.readUIntBE(0, 3) !== 0xffd8ff)) return "照片格式不正確";
+  const names = photos.map(() => randomBytes(16).toString("hex"));
+  await mkdir(PRINTLOG, { recursive: true });
+  await Promise.all(photos.map((p, i) => writeFile(path.join(PRINTLOG, names[i] + ".jpg"), p)));
+  printlog[logKey(hit)] = [...logOf(hit), { id: randomBytes(8).toString("hex"), at: Date.now(), result: body.result, text, v: versionOf(hit), photos: names }];
+  await saveLog();
+  return null;
+}
+async function removePrint(hit, id) {
+  const entry = logOf(hit).find((e) => e.id === id);
+  if (!entry) return "找不到這筆紀錄，可能已刪除";
+  printlog[logKey(hit)] = logOf(hit).filter((e) => e !== entry);
+  await saveLog();
+  await Promise.all(entry.photos.map((p) => unlink(path.join(PRINTLOG, p + ".jpg")).catch(() => {})));
+  return null;
 }
 // Task changes from the page. Goes through model-tasks.py so its file lock covers the AIs too.
 async function writeTask(id, body) {
@@ -334,22 +370,33 @@ http.createServer(async (req, res) => {
     if (!HOSTS.has(String(req.headers.host).toLowerCase())) return send(403, "text/plain", "forbidden");
     const url = new URL(req.url, "http://x");
     const write = url.pathname.match(/^\/api\/tasks(?:\/(\d{1,9}))?$/);
-    if (req.method === "POST" && write) {
+    const print = url.pathname.match(/^\/api\/prints\/([0-9a-f]{16})(?:\/([0-9a-f]{16})\/delete)?$/);
+    if (req.method === "POST" && (write || print)) {
       // Only this page may write: other sites can't set this Origin or send JSON without a preflight.
       if (!ORIGINS.has(req.headers.origin) || !/^application\/json\b/.test(req.headers["content-type"] || "")) {
         return send(403, "text/plain", "forbidden");
       }
       let body;
-      try { body = await readBody(req); } catch { return send(400, "text/plain; charset=utf-8", "內容格式不正確或太長"); }
+      try { body = await readBody(req, print ? 12e6 : undefined); } catch { return send(400, "text/plain; charset=utf-8", "內容格式不正確或太長"); }
       if (!body || typeof body !== "object") return send(400, "text/plain; charset=utf-8", "內容格式不正確");
-      const problem = await writeTask(write[1], body);
+      const hit = print && (index.get(print[1]) || pictures.get(print[1]));
+      if (print && !hit) return send(404, "text/plain; charset=utf-8", "找不到這個模型，請重新整理");
+      const problem = await (write ? writeTask(write[1], body) : print[2] ? removePrint(hit, print[2]) : addPrint(hit, body));
       return problem ? send(400, "text/plain; charset=utf-8", problem) : send(200, "application/json", "{}");
     }
     if (req.method !== "GET" && req.method !== "HEAD") return send(405, "text/plain", "not allowed");
     if (url.pathname === "/api/models") {
       await scan();
-      const list = [...index.values(), ...pictures.values()].map(({ info: { hash, key, ...m } }) => m).sort((a, b) => a.order - b.order || b.mtime - a.mtime);
-      return send(200, "application/json", JSON.stringify(list));
+      const list = [...index.values(), ...pictures.values()].map((hit) => { const { hash, key, ...m } = hit.info; return { ...m, v: versionOf(hit), log: logOf(hit) }; }).sort((a, b) => a.order - b.order || b.mtime - a.mtime);
+      const body = JSON.stringify(list);
+      return await sendCached(req, res, "application/json", "models", body, async () => body);
+    }
+    const photo = url.pathname.match(/^\/api\/photo\/([0-9a-f]{32})\.jpg$/)?.[1];
+    if (photo) {
+      const file = path.join(PRINTLOG, photo + ".jpg"), s = await stat(file).catch(() => null);
+      if (!s) return send(404, "text/plain", "not found");
+      res.writeHead(200, { "content-type": "image/jpeg", "content-length": s.size, "cache-control": "private, max-age=31536000, immutable" });
+      return createReadStream(file).on("error", () => res.destroy()).pipe(res);
     }
     if (url.pathname === "/api/tasks") {
       const text = await readFile(TASKS, "utf8").catch((e) => { if (e.code === "ENOENT") return ""; throw e; });

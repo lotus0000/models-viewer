@@ -455,9 +455,22 @@ function versionInfo(m) {
   return [choice, out];
 }
 
+let openSize = null, openModel = null;
+function showInfo(m) {
+  const s = openSize;
+  const box = el("details", { open: (store.get("infoOpen") ?? (innerWidth > 700 ? "1" : "0")) === "1" },
+    el("summary", {}, el("strong", {}, `${m.title}｜${m.label}${m.kind === "main" ? "" : "｜" + KINDS[m.kind]}`, el("i"))),
+    el("small", { hidden: m.picture === "png", textContent: `長 ${cm(s.x, 2)} × 寬 ${cm(s.y, 2)} × 高 ${cm(s.z, 2)} cm` }),
+    ...(m.parts ? partInfo(m) : [el("small", { className: "path", textContent: `${m.source} · ${m.file}` }),
+      ...(m.picture ? pictureInfo(m) : [...printInfo(m), ...versionInfo(m)]), printsButton(m)]));
+  box.ontoggle = () => store.set("infoOpen", box.open ? "1" : "0");
+  info.replaceChildren(box);
+}
 async function open(m) {
   const mine = ++token;
   current = m.id;
+  openModel = m;
+  notice.hidden = true;
   setScope(m.parts ? { title: m.title } : m);
   history.replaceState(null, "", "#" + m.id);
   mark();
@@ -472,16 +485,12 @@ async function open(m) {
   try {
     const group = await build(m);
     if (mine !== token) return dispose(group);
-    const s = group.userData.size;
+    openSize = group.userData.size;
     group.userData.assembly = Boolean(m.parts);
     put(group);
     apartBtn.hidden = !m.parts;
-    const box = el("details", { open: (store.get("infoOpen") ?? (innerWidth > 700 ? "1" : "0")) === "1" },
-      el("summary", {}, el("strong", {}, `${m.title}｜${m.label}${m.kind === "main" ? "" : "｜" + KINDS[m.kind]}`, el("i"))),
-      el("small", { hidden: m.picture === "png", textContent: `長 ${cm(s.x, 2)} × 寬 ${cm(s.y, 2)} × 高 ${cm(s.z, 2)} cm` }),
-      ...(m.parts ? partInfo(m) : [el("small", { className: "path", textContent: `${m.source} · ${m.file}` }), ...(m.picture ? pictureInfo(m) : [...printInfo(m), ...versionInfo(m)])]));
-    box.ontoggle = () => store.set("infoOpen", box.open ? "1" : "0");
-    info.replaceChildren(box);
+    showInfo(m);
+    markSeen(m);
     view(m.picture ? "top" : "iso");
   } catch (e) {
     if (mine === token) info.textContent = `打不開 ${m.label}：${e.message}`;
@@ -573,10 +582,24 @@ async function drawThumbs() {
   drawing = false;
 }
 
+// Which version of each model was last opened in this browser, for the 新 and 有新版 labels.
+let seen = {};
+function markSeen(m) {
+  if (m.parts || seen[m.id] === m.v) return;
+  seen[m.id] = m.v;
+  store.set("seen", JSON.stringify(seen));
+  for (const b of list.querySelectorAll("button")) if (b.dataset.id === m.id) b.querySelector(".fresh")?.remove();
+}
 function item(m) {
   const t = new Date(m.mtime).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
-  const b = el("button", { onclick: () => open(m), title: m.parts ? "" : `${m.source} · ${m.file}` }, thumb(m),
-    el("span", {}, m.label, el("small", { textContent: m.parts ? `${m.parts.reduce((n, p) => n + p.places.length, 0)} 件` : t })));
+  const last = m.log?.at(-1), tag = (textContent, className) => el("b", { textContent, className });
+  const tags = [
+    !m.parts && m.kind !== "old" && seen[m.id] !== m.v && tag(seen[m.id] ? "有新版" : "新", "fresh"),
+    m.slices?.some((x) => x.stale) && tag("切片過期", "warn"),
+    last && tag(RESULTS[last.result], last.result === "good" ? "good" : "warn"),
+  ].filter(Boolean);
+  const b = el("button", { onclick: () => open(models.find((x) => x.id === m.id) || m), title: m.parts ? "" : `${m.source} · ${m.file}` }, thumb(m),
+    el("span", {}, m.label, ...tags, el("small", { textContent: m.parts ? `${m.parts.reduce((n, p) => n + p.places.length, 0)} 件` : t })));
   b.dataset.id = m.id;
   b.setAttribute("aria-current", m.id === current);
   return b;
@@ -668,6 +691,74 @@ function replyForm(t) {
   status.setAttribute("aria-label", "狀態");
   return taskForm(`/api/tasks/${t.id}`, (b) => [text, el("div", {}, status, b)], "儲存", [key], () => ({ text: text.value, status: status.value }));
 }
+
+// Print records: how each real print came out.
+const RESULTS = { good: "合用", adjust: "要調整", failed: "失敗" };
+const printsBox = $("#prints");
+let printsOf = null;
+function printsButton(m) {
+  const last = m.log.at(-1);
+  return el("div", {}, el("button", { textContent: `列印紀錄${m.log.length ? `（${m.log.length}）` : ""}`, onclick: () => openPrints(m) }),
+    ...(last ? [el("small", { className: last.result === "good" ? "" : "warn", textContent: `最近一次：${RESULTS[last.result]}${last.v === m.v ? "" : "（印的是舊版）"}` })] : []));
+}
+// Shrinking also drops the camera's location data.
+async function shrink(file) {
+  const image = await createImageBitmap(file).catch(() => { throw new Error(`「${file.name}」打不開，請用 JPG 或 PNG`); });
+  const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
+  const c = el("canvas", { width: Math.round(image.width * scale), height: Math.round(image.height * scale) }), pen = c.getContext("2d");
+  pen.fillStyle = "#fff";
+  pen.fillRect(0, 0, c.width, c.height);
+  pen.drawImage(image, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.82).split(",")[1];
+}
+async function sendPrint(url, body) {
+  const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+    .catch(() => { throw new Error("連線失敗，登入可能已過期，請重新整理"); });
+  if (!r.ok) throw new Error(r.status < 500 ? await r.text() : "伺服器錯誤");
+  await refresh();
+}
+function openPrints(m) {
+  printsOf = m.id;
+  const out = el("output"), button = el("button", { textContent: "儲存" });
+  const result = el("select", { required: true }, el("option", { value: "", textContent: "結果如何？" }), ...Object.entries(RESULTS).map(([value, textContent]) => el("option", { value, textContent })));
+  result.setAttribute("aria-label", "結果");
+  const text = el("textarea", { placeholder: "備註，例如用了什麼材料、哪裡太緊（可留空）", maxLength: 4000 });
+  text.setAttribute("aria-label", "備註");
+  const photos = el("input", { type: "file", accept: "image/*", multiple: true });
+  photos.setAttribute("aria-label", "照片，最多 4 張");
+  const form = el("form", {}, result, text, el("label", {}, el("small", { textContent: "照片（最多 4 張）" }), photos), el("div", {}, button), out);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    button.disabled = true;
+    out.textContent = "";
+    try {
+      if (photos.files.length > 4) throw new Error("一次最多 4 張照片");
+      const shots = [];
+      for (const f of photos.files) shots.push(await shrink(f));
+      await sendPrint(`/api/prints/${m.id}`, { result: result.value, text: text.value, photos: shots });
+      form.reset();
+    } catch (err) { out.textContent = `沒有儲存：${err.message}`; }
+    button.disabled = false;
+  };
+  printsBox.replaceChildren(el("header", {}, el("strong", { textContent: `列印紀錄｜${m.label}` }), el("button", { textContent: "關閉", onclick: () => printsBox.close() })), form, el("div", { className: "records" }));
+  showRecords(m);
+  if (!printsBox.open) printsBox.showModal();
+}
+function showRecords(m) {
+  const rows = [...m.log].reverse().map((e) => {
+    const remove = el("button", { textContent: "刪除", onclick: async () => {
+      if (!confirm("刪除這筆紀錄和照片？")) return;
+      remove.disabled = true;
+      try { await sendPrint(`/api/prints/${m.id}/${e.id}/delete`, {}); } catch (err) { remove.disabled = false; alert(`沒有刪除：${err.message}`); }
+    } });
+    return el("article", { className: e.result }, el("div", {}, el("strong", { textContent: RESULTS[e.result] }), el("small", { textContent: `${when(e.at)}${e.v === m.v ? "" : " · 舊版模型"}` }), remove),
+      ...(e.text ? [el("p", { textContent: e.text })] : []),
+      ...e.photos.map((p) => el("a", { href: `/api/photo/${p}.jpg`, target: "_blank" }, el("img", { src: `/api/photo/${p}.jpg`, alt: "列印照片", loading: "lazy" }))));
+  });
+  printsBox.querySelector(".records").replaceChildren(...(rows.length ? rows : [el("p", { textContent: "還沒有紀錄" })]));
+}
+printsBox.onclose = () => { printsOf = null; };
+
 let adding = false;
 function addForm() {
   const title = draftField("input", "title", { placeholder: "要做什麼？", required: true, maxLength: 200 });
@@ -722,29 +813,67 @@ clearPoints();
 
 q.oninput = render;
 
-try {
-  const r = await fetch("/api/models");
-  if (!r.ok) throw new Error(r.status);
-  models = await r.json();
+const notice = $("#notice");
+let lastModels = "";
+async function loadModels() {
+  const [text, plans] = await Promise.all([
+    fetch("/api/models").then((r) => { if (!r.ok) throw new Error(r.status); return r.text(); }),
+    fetch("/assemblies.json").then((r) => (r.ok ? r.text() : "[]")),
+  ]);
+  if (text + plans === lastModels) return false;
+  const found = JSON.parse(text);
   // An assembly is a list of places for models we already have.
-  const plans = await fetch("/assemblies.json").then((x) => (x.ok ? x.json() : [])).catch(() => []);
-  const assemblies = plans.map((a) => {
+  const assemblies = JSON.parse(plans).map((a) => {
     const parts = [], missing = [];
     for (const [stem, places] of Object.entries(a.parts)) {
-      const mine = models.filter((m) => m.title === a.title && m.stem === stem && m.kind !== "old");
+      const mine = found.filter((m) => m.title === a.title && m.stem === stem && m.kind !== "old");
       const model = mine.find((m) => m.source === "專案") || mine[0];
       if (model) parts.push({ model, places }); else missing.push(stem);
     }
-    return { ...a, parts, missing, label: "組裝圖", kind: "main", mtime: Math.max(...parts.map((p) => p.model.mtime)) };
+    return { ...a, parts, missing, label: "組裝圖", kind: "main", v: JSON.stringify(parts.map((p) => [p.model.v, p.places])), mtime: Math.max(...parts.map((p) => p.model.mtime)) };
   }).filter((a) => a.parts.length);
-  const first = [...assemblies, ...models].find((m) => "#" + m.id === location.hash) ||
-    models.filter((m) => m.kind === "main").sort((a, b) => b.mtime - a.mtime)[0] || models[0];
-  models = [...assemblies, ...models];
+  models = [...assemblies, ...found];
+  lastModels = text + plans;
+  return true;
+}
+// Pick up changes without a reload. The model on screen is never swapped by itself: you may be measuring it.
+let refreshing = null;
+function refresh() {
+  return (refreshing ||= (async () => {
+    if (!(await loadModels())) return;
+    const top = list.scrollTop;
+    render();
+    list.scrollTop = top;
+    const now = models.find((m) => m.id === current), was = openModel;
+    const say = (text, m) => { notice.replaceChildren(text, ...(m ? [el("button", { textContent: "載入", onclick: () => open(models.find((x) => x.id === m.id) || m) })] : [])); notice.hidden = false; };
+    if (!now) { if (was) say("這個模型的檔案已移除或搬走"); }
+    else if (was && now.v !== was.v) say("這個模型有新版", now);
+    else if (was && shown && !now.parts && JSON.stringify(now) !== JSON.stringify(was)) {
+      openModel = now;
+      if (!info.querySelector(".compare")?.childNodes.length) showInfo(now); // not while comparing versions
+    }
+    const m = printsOf && models.find((x) => x.id === printsOf);
+    if (m && printsBox.open) showRecords(m);
+  })().finally(() => { refreshing = null; }));
+}
+const quietly = () => { if (!document.hidden) refresh().catch(() => { /* the task button already shows a lost connection */ }); };
+
+try {
+  await loadModels();
+  const real = models.filter((m) => !m.parts);
+  const first = models.find((m) => "#" + m.id === location.hash) || real.filter((m) => m.kind === "main").sort((a, b) => b.mtime - a.mtime)[0] || real[0];
   const ids = new Set(models.map(thumbKey));
   try { for (const k of Object.keys(localStorage)) if (k.startsWith("thumb:") && !ids.has(k)) localStorage.removeItem(k); } catch { /* storage may be blocked */ }
+  try { seen = JSON.parse(store.get("seen")); } catch { /* start over */ }
+  if (!seen || typeof seen !== "object") { // first visit: nothing is new
+    seen = Object.fromEntries(real.map((m) => [m.id, m.v]));
+    store.set("seen", JSON.stringify(seen));
+  }
   current = first?.id;
   render();
   if (first) open(first);
+  setInterval(quietly, 20000);
+  document.addEventListener("visibilitychange", quietly);
 } catch (e) {
   list.textContent = "無法載入清單，請重新整理（登入可能已過期）";
 }
