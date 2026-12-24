@@ -577,6 +577,7 @@ function pictureInfo(m) {
   return [el("small", { textContent: facts.join(" · ") }), colors,
     ...(s ? [el("small", { textContent: `列印約 ${time(s)} · ${s.grams.toFixed(0)} g ${s.filament} · ${s.printer} · ${s.plate}` })] : []),
     ...(m.note ? [el("small", { textContent: m.note })] : []),
+    ...(m.steps?.length ? [el("details", { className: "steps", open: innerWidth > 700, ontoggle: (e) => e.stopPropagation() }, el("summary", { textContent: "列印步驟" }), el("ol", {}, ...m.steps.map((t) => el("li", { textContent: t }))))] : []),
     ...(m.picture === "png" ? [el("small", { textContent: "這件作品沒有 3D 預覽，只顯示圖片" })] : []),
     ...(m.print ? [el("a", { href: `/api/picture/${m.id}.print`, textContent: "下載列印檔", download: "" })] : []),
     ...(s ? [el("a", { href: `/api/picture/${m.id}.gcode`, textContent: "下載切片檔", download: "" })] : [])];

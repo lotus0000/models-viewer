@@ -132,7 +132,7 @@ test("a figure keeps its own colours", { skip }, async () => {
   const word = (...n) => Buffer.from(new Uint32Array(n).buffer), base = "versions/prints/" + "a".repeat(64);
   await s.put(base + ".glb", Buffer.concat([word(0x46546c67, 2, 28 + json.length + bin.length, json.length, 0x4e4f534a), Buffer.from(json), word(bin.length, 0x4e4942), bin]));
   await s.put(base + ".3mf", "x");
-  await s.put(base + ".json", JSON.stringify({ name: "f.3mf", at: 1, title: "手辦", figure: true, label: "小恐龍", source: "MakerWorld", colors: ["#ff0000"] }));
+  await s.put(base + ".json", JSON.stringify({ name: "f.3mf", at: 1, title: "手辦", figure: true, label: "小恐龍", source: "MakerWorld", colors: ["#ff0000"], steps: ["先印第 1 盤", "再印第 2 盤"] }));
   await nextScan();
   await page.click("#refresh");
   await until(() => [...document.querySelectorAll("#list button")].some((b) => b.textContent.startsWith("小恐龍")));
@@ -140,6 +140,7 @@ test("a figure keeps its own colours", { skip }, async () => {
   await shows("手辦｜小恐龍");
   assert.match(await text("#info"), /長 4\.00 × 寬 3\.00 × 高 2\.00 cm/);
   assert.doesNotMatch(await text("#info"), /耗材/);
+  assert.deepEqual(await page.$$eval("#info .steps li", (l) => l.map((x) => x.textContent)), ["先印第 1 盤", "再印第 2 盤"]);
   await choose("組裝圖");
   await shows("高 1.00 cm");
 });

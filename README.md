@@ -67,7 +67,7 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 ## 手辦
 
 - 和疊色範例放在同一個地方：`versions/prints/<3MF 的 sha256>` 加 `.3mf`、`.glb`、`.png`、`.json`，不進 git（別人的作品不可散布）。
-- `.json` 用 `title: "手辦"`、`figure: true`、`source`、`label`、`note`、`colors`。顏色在 GLB 裡，不跟網站的顏色變；GLB 沒有法線時頁面會自己算。
+- `.json` 用 `title: "手辦"`、`figure: true`、`source`、`label`、`note`、`colors`、`steps`（列印步驟，一行一步）。顏色在 GLB 裡，不跟網站的顏色變；GLB 沒有法線時頁面會自己算。
 
 ## 列印紀錄與更新
 
