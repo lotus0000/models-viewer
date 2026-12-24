@@ -1,5 +1,9 @@
 # models-viewer
 
+**繁體中文** | [English](README.en.md)
+
+[![授權：MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) ![Node.js 22 以上](https://img.shields.io/badge/node-%E2%89%A522-339933.svg)
+
 自架的 3D 列印模型檢視網頁：在瀏覽器看自己專案裡的 STL，並附一份人與 AI 共用的任務清單。
 
 - 看模型：旋轉、量尺寸、剖面、組裝圖、版本比較。

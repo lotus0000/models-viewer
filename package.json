@@ -1,5 +1,8 @@
 {
   "name": "models-viewer",
+  "version": "1.0.0",
+  "description": "Self-hosted STL viewer for 3D printing projects, with a task list shared with AI agents",
+  "keywords": ["3d-printing", "stl", "stl-viewer", "threejs", "openscad", "bambu-studio", "self-hosted"],
   "private": true,
   "license": "MIT",
   "type": "module",

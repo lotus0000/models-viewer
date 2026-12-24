@@ -1,0 +1,107 @@
+# models-viewer
+
+[繁體中文](README.md) | **English**
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) ![Node.js 22+](https://img.shields.io/badge/node-%E2%89%A522-339933.svg)
+
+A self-hosted web viewer for 3D printing models. Browse the STL files in your own projects from a browser, with a task list shared between you and your AI agents.
+
+- View models: rotate, measure, cut sections, see assemblies, compare versions.
+- Get ready to print: see slicing info, download files, adjust dimensions on the page, record print results.
+- Model files are read-only. The page never changes your projects.
+
+This is a personal tool, developed and run on macOS. **The page itself is in Traditional Chinese only.** The repo holds only the program: no models, print files or task data. `names.json`, `tune.json` and `layouts/` are set up for the author's own projects. Use them as examples and replace them with yours.
+
+> **Note: the program has no login.** It only listens on `127.0.0.1`. To reach it from elsewhere, put it behind a reverse proxy that checks logins (such as Cloudflare Access). Do not expose it directly.
+
+## Files
+
+- `server.mjs`: the Node server, local only. It scans the folders listed in `config.json`.
+- `public/`: the page. Rotation, sizes, colours, collapsible folders, task panel, print info and downloads.
+- `names.json`: display names and folders for file names, plus `test` (test prints) or `old` (old versions).
+- `slice.py`: slices with Bambu Studio's official profiles; see `--help`. The default printer is the P3C; change it with `--printer`. If the app is not in `/Applications`, set `bambuStudio` in `config.json`.
+- `model-tasks.py`: the command AI agents use to write tasks; see `--help`. Data goes in `tasks.jsonl`, which is not in git.
+
+## Install
+
+You need Node.js 22 or later and Python 3.9 or later. Assemblies and dimension changes need OpenSCAD. Slicing needs Bambu Studio.
+
+```sh
+npm install
+cp config.example.json config.json   # fill in your model folders and domain
+npm start                            # port 8795 by default; change it with MODELS_PORT
+```
+
+`config.json` holds your local paths and domain. It is in `.gitignore`; do not commit it. The same goes for `tasks.jsonl`, `versions/` and `printlog/`.
+
+## Writes and downloads
+
+- Model files are always read-only. The page can only add tasks, comment and change a status. These are recorded as 「主人」 (the owner, meaning whoever uses the site) and written through `model-tasks.py`, so the page and AI agents share one file lock.
+- Writes are accepted only as JSON requests with this site's `Origin`. This does not replace a login.
+- Print info is read from `<STL name>_*.gcode.3mf` in the same project. If a sliced file is older than its STL, the page reminds you to slice again. A model can have several sliced files (for example 1 copy and 16 copies).
+- The server first turns models into small files (`mesh.mjs`, about a third of the original transfer size). They are named by content, stored in `versions/mesh/`, and kept by the browser for good. The addresses of `three.js` and `app.js` carry a content code, so they are fetched again only after a change. Text is sent with brotli or gzip, and not resent if unchanged.
+- `public/three.js` is a bundled three.js with only the parts the page uses. To use another three feature, add it to `three-entry.js` and run `npm run build`.
+- The server reads part positions for assemblies straight from the project's OpenSCAD designs; see "Assembly sync" below. If a part is renamed or deleted, the page lists what is missing.
+- The browser draws each thumbnail once and stores it locally. It is redrawn only when the model file changes.
+- `python` in `config.json` sets the Python (3.9 or later) that runs `model-tasks.py`.
+
+## Assembly sync
+
+- `layouts/layouts.json` lists the parts of each assembly: each STL name and its `part` name in the design (used to undo the print orientation).
+- `layouts/*.scad` include the project's design and replace each part with a marker cube. `layouts.mjs` reads the positions from the tree OpenSCAD exports. It does not compute shapes or change the project.
+- A design is read again only after it changes, the next time the list loads. If it cannot be read, the last positions are kept and the page says so. The page also tells you when a design has a new part with no match yet.
+- Only positions are synced. Shapes still come from the STL files, so export them again after changing a design.
+- The swatch box design has no assembly. The lid position follows the formula in `generate_swatch_box.py`, using the dimensions in `swatch_box.scad`. Keep the dimensions in the two files the same.
+
+## Adjusting dimensions
+
+- `tune.json` lists which numbers can be changed on which models, with their range, step and design variable. Current values are read from the design, so there is nothing else to maintain.
+- When you release a slider, `tune.mjs` builds the part from the project's OpenSCAD design in a temporary folder (about 0.1 seconds). It checks that the part is closed, in one piece, flat on the bed and within the printer's volume, and that the shape named in `empty` has no volume (for example, that a key slot does not cut into the controller recess).
+- The project is not changed and no files are kept. The address carries the numbers, and a download builds the part again. Each browser remembers its own last numbers.
+- Only numbers within the range and on a step are accepted. One is computed at a time, with at most 6 waiting.
+- Once you settle on a number, you still need to write it into the design, then export and slice again. `MODELS_TUNE` changes the file's location, for tests.
+
+## Tests
+
+`npm test` starts a fake site in a temporary folder. It checks the server, model conversion and assembly sync, and operates the page in a hidden Chrome (including the phone layout). It does not touch real data. Run `git config core.hooksPath .githooks` once to run the tests before every push.
+
+## Shortcuts
+
+↑↓ change model, 1–5 views, 0 default view, M measure, S section, A explode, R refresh, / search. Double-click a part in an assembly to open it; double-click anywhere else to return to the default view.
+
+## Which tasks are shown
+
+- Model selected: tasks for that model, plus tasks in the same folder that name no model.
+- Folder clicked: all tasks in the folder.
+- 「看全部」 (show all): every task.
+
+## Updating the program
+
+Restart after changing `server.mjs`, `mesh.mjs`, `layouts.mjs` or `tune.mjs`. Changes to `public/` or `layouts/` need no restart. `start` in `package.json` has flags that save memory; use the same ones when running it as a background service such as launchd.
+
+## Lumina layered colours
+
+- `lumina` in `config.json`: `library` is the library of works, `cache` is the thumbnail cache, and `output` is Lumina's `output/models`. All are read-only; the database is copied before it is opened.
+- Lumina adds a work to its library only when you press 「在切片軟體開啟」 (open in slicer). These have a 3D colour preview. Print files that were only downloaded are picked up from `output`, with a copy kept in `versions/prints/`, and have a picture only. Put a `.glb` with the same name beside one for a 3D preview, or a `.gcode.3mf` (made with `slice.py file.3mf --out versions/prints`) for slicing info, then restart. A `.json` can add `label` and `note`. To remove one, delete the files with that name and restart.
+
+## Figures
+
+- Stored with the layered colour samples: `versions/prints/<sha256 of the 3MF>` plus `.3mf`, `.glb`, `.png` and `.json`. They are not in git, because other people's work must not be redistributed.
+- The `.json` uses `title: "手辦"` (figure), `figure: true`, `source`, `label`, `note`, `colors` and `steps` (print steps, one per line). Colours come from the GLB and do not follow the page's colour setting. If the GLB has no normals, the page computes them.
+
+## Print records and refreshing
+
+- Records are in `printlog/log.json`, with photos in the same folder (not in git). Photos are shrunk and stripped of their location before upload. AI agents read the records with `model-tasks prints`, and `model-tasks list` also shows models whose latest print was not usable. `MODELS_PRINTLOG` changes the location, for tests.
+- The page does not refresh itself. Press 「更新」 (refresh) beside the search box to fetch the models, tasks and current model again. 「新」 (new) and 「有新版」 (new version) mark versions this browser has not opened yet.
+
+## Measuring, sections and version comparison
+
+- Sizes on the page are in cm (the model files are in mm; layer height is in mm, as in slicers).
+- Measuring: click two points for the distance. Points snap to nearby corners and section edges. The first point shows the thickness there.
+- Sections: the cut is filled by drawing the inner side of the shell, so models must be watertight.
+- Versions: the server checks the STL files every 5 minutes and whenever the list loads. If the content changed, it saves a compressed copy in `versions/` (not in git). Versions marked 「從 git 重做」 (rebuilt from git) were exported again from an old commit and are not the original files. `MODELS_VERSIONS` changes the location, for tests.
+- `public/compare.js` splits the surfaces into small pieces and compares them one by one. Differences within 0.02 mm count as the same.
+
+## License
+
+The program is licensed under [MIT](LICENSE). `public/three.js` contains [three.js](https://github.com/mrdoob/three.js), also under MIT, copyright of the three.js authors.
