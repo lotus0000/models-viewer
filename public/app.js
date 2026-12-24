@@ -491,6 +491,7 @@ function pictureInfo(m) {
   const colors = el("div", { className: "inks" }, ...m.colors.map((c) => { const i = el("i", { title: c }); i.style.background = c; return i; }));
   const facts = [m.colors.length && `${m.colors.length} 種耗材`, m.layer && `層高 ${[m.layer].flat().join("／")} mm`, m.swaps && `換色 ${m.swaps} 次`].filter(Boolean);
   return [el("small", { textContent: facts.join(" · ") }), colors,
+    ...(m.note ? [el("small", { textContent: m.note })] : []),
     ...(m.picture === "png" ? [el("small", { textContent: "這件作品沒有 3D 預覽，只顯示圖片" })] : []),
     ...(m.print ? [el("a", { href: `/api/picture/${m.id}.print`, textContent: "下載列印檔", download: "" })] : [])];
 }

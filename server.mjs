@@ -210,11 +210,12 @@ async function readPrints() {
     const sha = name.match(/^([0-9a-f]{64})\.json$/)?.[1];
     if (!sha || prints.has(sha)) continue;
     const kept = JSON.parse(await readFile(path.join(PRINTS, name), "utf8")), id = idOf(`print/${sha}`);
-    const own = kept.name.match(/^(.+)_Lumina_/)?.[1];
+    const own = kept.label || kept.name.match(/^(.+)_Lumina_/)?.[1];
+    const glb = path.join(PRINTS, sha + ".glb"), solid = await stat(glb).then(() => true, () => false);
     const label = own || `疊色 ${new Date(kept.at).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })}`;
-    prints.set(sha, { files: { png: path.join(PRINTS, sha + ".png"), print: path.join(PRINTS, sha + ".3mf") }, sha, id, name: `${label.replace(/[/:]/g, "-").replace(/\s+/g, " ")}.3mf`, info: {
-      id, title: "Lumina 疊色", label, kind: "main", order: 0, mtime: kept.at, slices: [], versions: [], source: "Lumina 下載", file: kept.name,
-      picture: "png", print: true, colors: (kept.colors || []).filter((c) => /^#[0-9a-f]{6}/i.test(c)).map((c) => c.slice(0, 7)), layer: kept.layer,
+    prints.set(sha, { files: { ...(solid && { glb }), png: path.join(PRINTS, sha + ".png"), print: path.join(PRINTS, sha + ".3mf") }, sha, id, name: `${label.replace(/[/:]/g, "-").replace(/\s+/g, " ")}.3mf`, info: {
+      id, title: "Lumina 疊色", label, kind: "main", order: 0, mtime: kept.at, slices: [], versions: [], source: kept.note ? "Lumina 範例" : "Lumina 下載", file: kept.name, note: kept.note,
+      picture: solid ? "glb" : "png", print: true, colors: (kept.colors || []).filter((c) => /^#[0-9a-f]{6}/i.test(c)).map((c) => c.slice(0, 7)), layer: kept.layer,
     } });
   }
 }
