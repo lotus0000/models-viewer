@@ -41,13 +41,16 @@ function view(name) {
   controls.update();
   draw();
 }
-for (const b of document.querySelectorAll("#bar button")) b.onclick = () => view(b.dataset.v);
+for (const b of document.querySelectorAll("#bar [data-v]")) b.onclick = () => view(b.dataset.v);
 
-// Preview colour, remembered per model in this browser. The STL itself has no colour.
+// One preview colour for every model, remembered in this browser. The STL itself has no colour.
 const COLORS = { 藍: "#5f9fd4", 白: "#eeeeea", 灰: "#8d949b", 黑: "#2a2c2f", 紅: "#cf3f3a", 橘: "#ee8434", 黃: "#efc73c", 綠: "#4ba56a", 紫: "#8662b8", 粉: "#eb9ab6" };
-let shown = null, picked = {};
-try { picked = JSON.parse(localStorage.getItem("colors")) || {}; } catch { /* storage may be blocked; use defaults */ }
-const colorOf = (m) => picked[`${m.title}/${m.label}`] || COLORS["藍"];
+const store = {
+  get(key) { try { return localStorage.getItem(key); } catch { return null; } }, // storage may be blocked
+  set(key, value) { try { localStorage.setItem(key, value); } catch { /* not remembered, still works */ } },
+};
+const savedColor = store.get("color");
+let color = /^#[0-9a-f]{6}$/i.test(savedColor) ? savedColor : COLORS["藍"];
 const custom = Object.assign(document.createElement("input"), { type: "color", title: "自訂顏色" });
 custom.setAttribute("aria-label", "自訂顏色");
 custom.oninput = () => pick(custom.value);
@@ -61,14 +64,22 @@ const swatches = Object.entries(COLORS).map(([name, value]) => {
   return b;
 });
 $("#colors").append(...swatches, customBox);
+const colorBtn = $("#colorbtn"), colorBox = $("#colors");
+function showColors(open) {
+  colorBox.hidden = !open;
+  colorBtn.setAttribute("aria-expanded", open);
+  store.set("colorsOpen", open ? "1" : "");
+}
+colorBtn.onclick = () => showColors(colorBox.hidden);
+showColors(store.get("colorsOpen") === "1");
 function pick(value) {
-  if (!shown) return;
-  picked[`${shown.title}/${shown.label}`] = value;
-  try { localStorage.setItem("colors", JSON.stringify(picked)); } catch { /* storage may be blocked; use defaults */ }
+  color = value;
+  store.set("color", value);
   paint();
 }
 function paint() {
-  const value = colorOf(shown);
+  const value = color;
+  colorBtn.firstChild.style.background = value;
   for (const b of swatches) b.setAttribute("aria-pressed", b.dataset.color === value);
   customBox.classList.toggle("on", !Object.values(COLORS).includes(value));
   custom.value = value;
@@ -79,12 +90,12 @@ function paint() {
   draw();
 }
 
+paint();
+
 async function open(m) {
   const mine = ++token;
   current = m.id;
-  shown = m;
   setScope(m);
-  paint();
   history.replaceState(null, "", "#" + m.id);
   mark();
   info.textContent = `載入 ${m.label}…`;
@@ -99,7 +110,7 @@ async function open(m) {
     if (!(s.length() > 0)) throw new Error("模型是空的");
     geo.center();
     radius = s.length() / 2;
-    mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: colorOf(m), roughness: 0.65, side: THREE.DoubleSide }));
+    mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 0.65, side: THREE.DoubleSide }));
     scene.add(mesh);
     info.replaceChildren(Object.assign(document.createElement("strong"), { textContent: `${m.title}｜${m.label}${m.kind === "main" ? "" : "｜" + KINDS[m.kind]}` }),
       Object.assign(document.createElement("small"), { textContent: `長 ${s.x.toFixed(1)} × 寬 ${s.y.toFixed(1)} × 高 ${s.z.toFixed(1)} mm · ${m.source} · ${m.file}` }));
