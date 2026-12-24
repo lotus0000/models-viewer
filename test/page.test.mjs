@@ -149,6 +149,14 @@ test("double click on a part opens it", { skip }, async () => {
   await page.mouse.click(x + width / 2, y + height / 2, { count: 2 });
   await shows("demo｜lid");
 });
+test("a click right after opening uses the new view, even before it is drawn", { skip }, async () => {
+  await page.evaluate(() => { window.realFrame = window.requestAnimationFrame; window.requestAnimationFrame = () => 1; [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith("小恐龍")).click(); });
+  await shows("手辦｜小恐龍");
+  await choose("組裝圖");
+  await shows("高 1.00 cm");
+  await page.evaluate(() => { const c = document.querySelector("canvas"), r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent("dblclick", { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })); window.requestAnimationFrame = window.realFrame; });
+  await shows("demo｜lid");
+});
 test("on a phone the details start closed and nothing sticks out", { skip }, async () => {
   const phone = await visit({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
   assert.equal(await phone.$eval("#info details", (d) => d.open), false);

@@ -44,6 +44,7 @@ function fit(direction) {
   camera.far = radius * 100;
   camera.updateProjectionMatrix();
   controls.update();
+  camera.updateMatrixWorld(); // a click may come before the next drawing
   draw();
 }
 function view(name) {
