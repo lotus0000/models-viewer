@@ -1,6 +1,6 @@
-import * as THREE from "/vendor/three.module.js";
-import { OrbitControls } from "/vendor/OrbitControls.js";
-import { STLLoader } from "/vendor/STLLoader.js";
+import * as THREE from "/lib/three/three.module.js";
+import { OrbitControls } from "/lib/three/OrbitControls.js";
+import { STLLoader } from "/lib/three/STLLoader.js";
 
 const $ = (s) => document.querySelector(s);
 const main = $("main"), info = $("#info"), list = $("#list"), q = $("#q");
@@ -95,13 +95,15 @@ paint();
 function printInfo(m) {
   const link = (href, text) => Object.assign(document.createElement("a"), { href, textContent: text, download: "" });
   const line = (text, warn) => Object.assign(document.createElement("small"), { textContent: text, className: warn ? "warn" : "" });
-  const stl = link(`/api/model/${m.id}?download`, "下載 STL"), s = m.slice;
-  if (!s) return [line("還沒有切片檔，無法估計列印時間"), stl];
-  const min = Math.round(s.seconds / 60), h = Math.floor(min / 60);
+  const stl = link(`/api/model/${m.id}?download`, "下載 STL");
+  if (!m.slices.length) return [line("還沒有切片檔，無法估計列印時間"), stl];
+  const time = (s) => { const min = Math.round(s.seconds / 60), h = Math.floor(min / 60); return `${h ? h + " 小時 " : ""}${min % 60} 分`; };
+  const s = m.slices[0], many = m.slices.length > 1;
   return [
-    line(`列印約 ${h ? h + " 小時 " : ""}${min % 60} 分 · ${s.grams.toFixed(0)} g ${s.filament} · ${s.walls} 層壁 · ${s.bottoms} 層底 · 層高 ${s.layer} mm · ${s.support ? "要支撐" : "免支撐"} · ${s.printer}`),
-    ...(s.stale ? [line("切片檔比模型舊，請重新切片再印", true)] : []),
-    stl, link(`/api/slice/${s.id}`, s.stale ? "下載舊切片檔" : "下載切片檔"),
+    ...m.slices.map((x) => line(`${x.copies > 1 || many ? x.copies + " 件：" : ""}列印約 ${time(x)} · ${x.grams < 10 ? x.grams.toFixed(1) : x.grams.toFixed(0)} g ${x.filament}`)),
+    line(`${s.walls} 層壁 · ${s.bottoms} 層底 · 層高 ${s.layer} mm · ${s.support ? "要支撐" : "免支撐"} · ${s.printer} · ${s.plate}`),
+    ...(m.slices.some((x) => x.stale) ? [line("切片檔比模型舊，請重新切片再印", true)] : []),
+    stl, ...m.slices.map((x) => link(`/api/slice/${x.id}`, `下載${x.stale ? "舊" : ""}切片檔${x.copies > 1 || many ? `（${x.copies} 件）` : ""}`)),
   ];
 }
 

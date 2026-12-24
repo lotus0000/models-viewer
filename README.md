@@ -5,6 +5,7 @@ models.noidea.work 的原始碼：STL 檢視網頁，附主人與 AI 共用的�
 - `server.mjs`：只聽本機的 Node 伺服器，掃描 `config.json` 裡的資料夾。登入由前面的 Cloudflare Access 負責，不要直接對外開放。
 - `public/`：網頁。旋轉、尺寸、顏色、可收合資料夾、任務面板、列印資訊與下載。
 - `names.json`：檔名對應的中文名稱、資料夾，以及 `test`（試印件）或 `old`（舊版）。
+- `slice.py`：用 Bambu Studio 的官方設定切片，用法看 `--help`。App 位置由 `config.json` 的 `bambuStudio` 指定。
 - `model-tasks.py`：AI 寫入任務用的指令，用法看 `--help`。資料在 `tasks.jsonl`，不進 git。
 
 ## 安裝
@@ -19,7 +20,8 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 
 - 模型檔案一律唯讀。網頁只能新增任務、留言和改狀態，記為「主人」，並透過 `model-tasks.py` 寫入，和 AI 共用同一個檔案鎖。
 - 寫入只接受本站 `Origin` 的 JSON 請求。登入驗證靠 Cloudflare Access。
-- 列印資訊讀自同專案的 `<STL 檔名>_*.gcode.3mf`；切片檔比 STL 舊時會提醒重新切片。
+- 列印資訊讀自同專案的 `<STL 檔名>_*.gcode.3mf`；切片檔比 STL 舊時會提醒重新切片。同一個模型可以有多個切片檔（例如 1 件和 16 件）。
+- 3D 程式的網址含版本號，瀏覽器長期保留；頁面和 STL 用 ETag 檢查，沒變就不重傳；文字和 STL 以 gzip 傳送。
 - `config.json` 的 `python` 可指定執行 `model-tasks.py` 的 Python（3.9 以上）。
 
 ## 任務顯示規則

@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Slice an STL with Bambu Studio's official profiles, for the page's print info and download.
+
+  slice.py model.stl --out DIR [--filament 'Generic PETG'] [--copies 4] [--walls 3] [--bottoms 4] [--infill 15]
+
+Writes DIR/<stem>[_xN]_<printer>_<material>.gcode.3mf. No supports; keeps the STL's orientation.
+"""
+import argparse, json, pathlib, subprocess, sys, tempfile
+
+HERE = pathlib.Path(__file__).resolve().parent
+
+
+def profile(root, kind, name):
+    """A Bambu profile with everything it inherits filled in, as the command line needs."""
+    data = json.loads((root / kind / f"{name}.json").read_text())
+    base = profile(root, kind, data["inherits"]) if data.get("inherits") else {}
+    for extra in data.get("include", []):
+        base.update({k: v for k, v in profile(root, kind, extra).items() if k not in ("name", "type", "inherits")})
+    base.update(data)
+    base.pop("include", None)
+    return {**base, "inherits": "", "from": "system"}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("stl", type=pathlib.Path)
+    p.add_argument("--out", type=pathlib.Path, required=True)
+    p.add_argument("--printer", default="P3C")
+    p.add_argument("--filament", default="Bambu PLA Basic")
+    p.add_argument("--plate", help="bed type; default Cool Plate for PLA, Textured PEI Plate otherwise")
+    p.add_argument("--copies", type=int, default=1)
+    p.add_argument("--walls", type=int, default=3)
+    p.add_argument("--bottoms", type=int, default=4)
+    p.add_argument("--infill", type=int, default=15)
+    o = p.parse_args()
+    config = json.loads((HERE / "config.json").read_text())
+    app = pathlib.Path(config.get("bambuStudio", "/Applications/BambuStudio.app")) / "Contents"
+    root = app / "Resources/profiles/BBL"
+    machine_name, process_name = f"Bambu Lab {o.printer} 0.4 nozzle", f"0.20mm Standard @BBL {o.printer}"
+    filament_name = f"{o.filament} @BBL {o.printer}"
+    machine, process, filament = (profile(root, *x) for x in
+        (("machine", machine_name), ("process", process_name), ("filament", filament_name)))
+    material = filament["filament_type"][0]
+    plate = o.plate or ("Cool Plate" if material == "PLA" else "Textured PEI Plate")
+    machine["printer_settings_id"] = machine_name
+    process.update(print_settings_id=process_name, wall_loops=str(o.walls), bottom_shell_layers=str(o.bottoms),
+                   sparse_infill_density=f"{o.infill}%", enable_support="0", curr_bed_type=plate)
+    filament["filament_settings_id"] = [filament_name]
+    name = f'{o.stl.stem}{f"_x{o.copies}" if o.copies > 1 else ""}_{o.printer}_{material}.gcode.3mf'
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = pathlib.Path(tmp)
+        for kind, data in (("machine", machine), ("process", process), ("filament", filament)):
+            (tmp / f"{kind}.json").write_text(json.dumps(data))
+        command = [str(app / "MacOS/BambuStudio"), "--slice", "0", "--debug", "1", "--arrange", "1", "--orient", "0",
+                   "--curr-bed-type", plate, "--load-settings", f"{tmp}/machine.json;{tmp}/process.json",
+                   "--load-filaments", f"{tmp}/filament.json"]
+        if o.copies > 1:
+            command += ["--clone-objects", str(o.copies)]
+        run = subprocess.run([*command, "--export-3mf", name, "--outputdir", str(tmp), str(o.stl.resolve())],
+                             capture_output=True, text=True, timeout=300)
+        result = json.loads((tmp / "result.json").read_text()) if (tmp / "result.json").exists() else {}
+        if run.returncode or result.get("return_code") != 0 or len(result.get("sliced_plates", [])) != 1:
+            sys.exit(f'{o.stl.name}: {result.get("error_string") or (run.stdout + run.stderr)[-800:]} '
+                     f'(plates: {len(result.get("sliced_plates", []))})')
+        o.out.mkdir(parents=True, exist_ok=True)
+        (o.out / name).write_bytes((tmp / name).read_bytes())
+    print(o.out / name)
+
+
+main()

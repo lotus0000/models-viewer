@@ -8,8 +8,10 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { gzip as gzipCallback } from "node:zlib";
 
 const run = promisify(execFile);
+const gzip = promisify(gzipCallback);
 const PORT = Number(process.env.MODELS_PORT || 8795);
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), "public");
 const NAMES = path.join(PUBLIC, "..", "names.json");
@@ -18,11 +20,14 @@ const TASKS = process.env.MODEL_TASKS_FILE || path.join(PUBLIC, "..", "tasks.jso
 const { roots: ROOTS, hosts, python = "/usr/bin/python3" } = JSON.parse(await readFile(path.join(PUBLIC, "..", "config.json"), "utf8"));
 const SKIP = new Set(["node_modules", "venv", "__pycache__", "site-packages", "Library"]);
 const HOSTS = new Set([...hosts, `127.0.0.1:${PORT}`, `localhost:${PORT}`]);
-const VENDOR = {
-  "/vendor/three.module.js": "build/three.module.js",
-  "/vendor/three.core.js": "build/three.core.js",
-  "/vendor/OrbitControls.js": "examples/jsm/controls/OrbitControls.js",
-  "/vendor/STLLoader.js": "examples/jsm/loaders/STLLoader.js",
+// The version is in the URL, so browsers may keep these files for good.
+const THREE_DIR = path.join(PUBLIC, "../node_modules/three");
+const LIB = `/lib/three-${JSON.parse(await readFile(path.join(THREE_DIR, "package.json"), "utf8")).version}/`;
+const LIB_FILES = {
+  "three.module.js": "build/three.module.js",
+  "three.core.js": "build/three.core.js",
+  "OrbitControls.js": "examples/jsm/controls/OrbitControls.js",
+  "STLLoader.js": "examples/jsm/loaders/STLLoader.js",
 };
 const ORIGINS = new Set([...hosts.map((h) => `https://${h}`), `http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
 const STATUSES = new Set(["todo", "doing", "review", "done"]);
@@ -72,10 +77,11 @@ async function readSlice(file, s) {
   const [info, settings] = await Promise.all([part("Metadata/slice_info.config"), part("Metadata/project_settings.config").then(JSON.parse)]);
   const sum = (key) => [...info.matchAll(new RegExp(`key="${key}" value="([\\d.]+)"`, "g"))].reduce((n, m) => n + Number(m[1]), 0);
   const facts = {
+    copies: (info.match(/<object /g) || []).length || 1,
     seconds: sum("prediction"), grams: sum("weight"),
     walls: Number(settings.wall_loops), bottoms: Number(settings.bottom_shell_layers),
     layer: Number(settings.layer_height), support: settings.enable_support === "1",
-    filament: [settings.filament_type].flat()[0], printer: settings.printer_model || settings.printer_settings_id,
+    filament: [settings.filament_type].flat()[0], plate: settings.curr_bed_type, printer: settings.printer_model || settings.printer_settings_id,
   };
   sliceCache.set(file, { tag, facts });
   return facts;
@@ -92,8 +98,9 @@ async function attachSlices(files, models) {
     const id = idOf(file);
     slices.set(id, file);
     for (const m of fits) {
-      if (m.info.stem.length !== longest || m.info.slice?.mtime > s.mtimeMs) continue;
-      m.info.slice = { id, mtime: s.mtimeMs, stale: s.mtimeMs < m.info.mtime, ...facts };
+      if (m.info.stem.length !== longest) continue;
+      m.info.slices.push({ id, stale: s.mtimeMs < m.info.mtime, ...facts });
+      m.info.slices.sort((a, b) => a.copies - b.copies);
     }
   }
 }
@@ -120,7 +127,7 @@ function scan() {
         next.set(id, { file, info: {
           id, ...describe(rules, parts[0], parts.slice(root.depth).join("/")),
           source: root.depth > 1 ? `Orca：${parts[1]}` : "專案",
-          file: parts.slice(root.depth).join("/"), mtime: s.mtimeMs,
+          file: parts.slice(root.depth).join("/"), mtime: s.mtimeMs, slices: [],
           hash: await contentHash(file, s).catch(() => id),
         } });
         groups.set(groupOf(file), [...(groups.get(groupOf(file)) || []), next.get(id)]);
@@ -142,6 +149,23 @@ function scan() {
   })().finally(() => { scanning = null; }));
 }
 
+// Send text gzipped with an ETag: an unchanged file costs the browser one empty 304.
+// Compressed copies are kept in memory, newest version of each file only.
+const packed = new Map();
+async function sendCached(req, res, type, key, version, load) {
+  const etag = `W/"${createHash("sha256").update(key + version).digest("hex").slice(0, 20)}"`;
+  res.setHeader("etag", etag);
+  res.setHeader("vary", "accept-encoding");
+  if (String(req.headers["if-none-match"]).split(/,\s*/).includes(etag)) return res.writeHead(304).end();
+  const zip = /\bgzip\b/.test(req.headers["accept-encoding"] || "");
+  let body = zip && packed.get(key)?.etag === etag ? packed.get(key).body : null;
+  if (!body) {
+    body = Buffer.from(await load());
+    if (zip) packed.set(key, { etag, body: (body = await gzip(body)) });
+  }
+  res.writeHead(200, { "content-type": type, "content-length": body.length, ...(zip && { "content-encoding": "gzip" }) });
+  res.end(req.method === "HEAD" ? undefined : body);
+}
 const attachment = (name) => `attachment; filename*=UTF-8''${encodeURIComponent(name)}`;
 
 async function readBody(req) {
@@ -217,9 +241,10 @@ http.createServer(async (req, res) => {
       const hit = index.get(m[1]);
       const s = hit && await stat(hit.file).catch(() => null);
       if (!s) return send(404, "text/plain", "not found");
-      const head = { "content-type": "model/stl", "content-length": s.size };
-      if (url.searchParams.has("download")) head["content-disposition"] = attachment(path.basename(hit.file));
-      res.writeHead(200, head);
+      if (!url.searchParams.has("download")) {
+        return sendCached(req, res, "model/stl", hit.file, `${s.size}:${s.mtimeMs}`, () => readFile(hit.file));
+      }
+      res.writeHead(200, { "content-type": "model/stl", "content-length": s.size, "content-disposition": attachment(path.basename(hit.file)) });
       return createReadStream(hit.file).on("error", () => res.destroy()).pipe(res);
     }
     const sliceId = url.pathname.match(/^\/api\/slice\/([0-9a-f]{16})$/)?.[1];
@@ -231,15 +256,18 @@ http.createServer(async (req, res) => {
       res.writeHead(200, { "content-type": "model/3mf", "content-length": s.size, "content-disposition": attachment(path.basename(file)) });
       return createReadStream(file).on("error", () => res.destroy()).pipe(res);
     }
-    const lib = VENDOR[url.pathname];
+    const lib = url.pathname.startsWith(LIB) && LIB_FILES[url.pathname.slice(LIB.length)];
     if (lib) {
+      res.setHeader("cache-control", "private, max-age=31536000, immutable");
       // The page's CSP allows no inline import map, so point "three" at our copy here.
-      const js = await readFile(path.join(PUBLIC, "../node_modules/three", lib), "utf8");
-      return send(200, TYPES[".js"], js.replaceAll(/from 'three'/g, "from '/vendor/three.module.js'"));
+      return sendCached(req, res, TYPES[".js"], url.pathname, LIB, async () =>
+        (await readFile(path.join(THREE_DIR, lib), "utf8")).replaceAll("from 'three'", "from './three.module.js'"));
     }
     const rel = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
     if (!/^(index\.html|app\.js)$/.test(rel)) return send(404, "text/plain", "not found");
-    return send(200, TYPES[path.extname(rel)], await readFile(path.join(PUBLIC, rel)));
+    const file = path.join(PUBLIC, rel), s = await stat(file);
+    return sendCached(req, res, TYPES[path.extname(rel)], file, `${s.size}:${s.mtimeMs}:${LIB}`, async () =>
+      (await readFile(file, "utf8")).replaceAll("/lib/three/", LIB));
   } catch (e) {
     console.error(new Date().toISOString(), req.url, e.message);
     if (!res.headersSent) send(500, "text/plain", "error"); else res.destroy();
