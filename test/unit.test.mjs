@@ -54,3 +54,32 @@ test("the real designs give usable layouts", { skip: !real && "projects not on t
     assert.deepEqual(Object.keys(parts).sort(), Object.keys(plan.parts).sort(), plan.title);
   }
 });
+
+test("every Chinese text on the page and from the server has English", async () => {
+  const { words, server } = await import("../public/en.js");
+  const read = (f) => readFileSync(path.join(HERE, f), "utf8"), zh = /[\u4e00-\u9fff]/;
+  const code = (f) => read(f).split("\n").filter((l) => !l.trim().startsWith("//")).join("\n").replace(/\/\*.*?\*\//g, "").replace(/(\s)\/\/ .*$/gm, "$1");
+  const missing = [];
+  // The page: all of it goes through t(), and t() knows it.
+  for (const f of ["public/app.js", "public/settings.js"]) {
+    const text = code(f);
+    for (const [, key] of text.matchAll(/\bt\("([^"]+)"/g)) if (!Object.hasOwn(words, key)) missing.push(`${f}: ${key}`);
+    for (const [, name] of (text.match(/^const COLORS = .*$/m)?.[0] || "").matchAll(/\["([^"#]+)"/g)) if (!words[name]) missing.push(name);
+    for (const l of text.replace(/^const COLORS = .*$/m, "").replace(/\bt\("[^"]+"/g, "").split("\n")) if (zh.test(l.replace('"專案"', "").replace('"繁體中文"', ""))) missing.push(`${f}, not in t(): ${l.trim().slice(0, 100)}`);
+  }
+  const html = read("public/index.html").replace(/<style>[^]*<\/style>/, "");
+  for (const [, a, b] of html.matchAll(/>([^<>]+)<|(?:title|aria-label|placeholder)="([^"]+)"/g)) { const k = (a ?? b).trim(); if (zh.test(k) && !/^快速鍵 .$/.test(k) && !words[k]) missing.push("index.html: " + k); }
+  // The server: what it answers, with {x} where a value goes.
+  for (const f of ["server.mjs", "tune.mjs"]) for (const [, a, b] of code(f).matchAll(/"([^"\n]*)"|`([^`\n]*)`/g)) {
+    const k = (a ?? b).replace(/\$\{.*\}/, "{x}");
+    if (zh.test(k) && !/^--by=/.test(k) && !server[k]) missing.push(`${f}: ${k}`);
+  }
+  // Names of models and sliders.
+  const rules = JSON.parse(read("names.json")), named = Object.assign({}, ...rules.map((r) => r.en));
+  for (const r of rules) for (const k of [r.title, ...r.items.map((i) => i[1])]) if (zh.test(k) && !named[k]) missing.push("names.json: " + k);
+  for (const p of JSON.parse(read("tune.json"))) for (const k of [...Object.values(p.controls).flatMap((c) => [c.label, c.hint]), ...Object.values(p.models).map((m) => m.note).filter(Boolean)]) if (zh.test(k) && !p.en?.[k]) missing.push("tune.json: " + k);
+  // The same values appear in both languages.
+  const holes = (s) => [...new Set([...s.matchAll(/\{(\w+)/g)].map((m) => m[1]))].sort().join();
+  for (const [k, v] of [...Object.entries(words), ...Object.entries(server)]) if (holes(k) !== holes(v) || zh.test(v)) missing.push("wrong: " + k);
+  assert.deepEqual(missing, []);
+});

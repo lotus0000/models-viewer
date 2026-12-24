@@ -1,6 +1,9 @@
 import * as THREE from "/three.js";
+import { el, lang, learn, len, said, sized, store, t, translate, unit, when } from "/base.js";
+import { openSettings, reopenSettings } from "/settings.js";
 
 const $ = (s) => document.querySelector(s);
+translate(document.body);
 const main = $("main"), info = $("#info"), list = $("#list"), q = $("#q");
 let models = [], current = null, shown = null, radius = 100, token = 0;
 
@@ -35,8 +38,6 @@ new ResizeObserver(() => {
   drawNow(); // resizing clears the picture
 }).observe(main);
 
-// Models are in mm; the page shows cm.
-const cm = (mm, digits = 3) => (mm / 10).toFixed(digits);
 const VIEWS = { iso: [1, -1.3, 0.9], top: [0, -0.001, 1], front: [0, -1, 0], side: [1, 0, 0], bottom: [0, -0.001, -1], figure: [1, -0.6, 0.35] };
 const firstView = (m) => (m?.figure ? "figure" : m?.picture ? "top" : "iso");
 function fit(direction) {
@@ -56,23 +57,19 @@ function view(name) {
 for (const b of document.querySelectorAll("#views [data-v]")) b.onclick = () => view(b.dataset.v);
 
 // One preview colour for every model, remembered in this browser. The STL itself has no colour.
-const COLORS = { 藍: "#5f9fd4", 白: "#eeeeea", 灰: "#8d949b", 黑: "#2a2c2f", 紅: "#cf3f3a", 橘: "#ee8434", 黃: "#efc73c", 綠: "#4ba56a", 紫: "#8662b8", 粉: "#eb9ab6" };
-const store = {
-  get(key) { try { return localStorage.getItem(key); } catch { return null; } }, // storage may be blocked
-  set(key, value) { try { localStorage.setItem(key, value); } catch { /* not remembered, still works */ } },
-};
+const COLORS = [["藍", "#5f9fd4"], ["白", "#eeeeea"], ["灰", "#8d949b"], ["黑", "#2a2c2f"], ["紅", "#cf3f3a"], ["橘", "#ee8434"], ["黃", "#efc73c"], ["綠", "#4ba56a"], ["紫", "#8662b8"], ["粉", "#eb9ab6"]];
 const savedColor = store.get("color");
-let color = /^#[0-9a-f]{6}$/i.test(savedColor) ? savedColor : COLORS["藍"];
-const custom = Object.assign(document.createElement("input"), { type: "color", title: "自訂顏色" });
-custom.setAttribute("aria-label", "自訂顏色");
+let color = /^#[0-9a-f]{6}$/i.test(savedColor) ? savedColor : COLORS[0][1];
+const custom = Object.assign(document.createElement("input"), { type: "color", title: t("自訂顏色") });
+custom.setAttribute("aria-label", t("自訂顏色"));
 custom.oninput = () => pick(custom.value);
 const customBox = document.createElement("label");
 customBox.append(custom);
-const swatches = Object.entries(COLORS).map(([name, value]) => {
-  const b = Object.assign(document.createElement("button"), { title: name, onclick: () => pick(value) });
+const swatches = COLORS.map(([name, value]) => {
+  const b = Object.assign(document.createElement("button"), { title: t(name), onclick: () => pick(value) });
   b.dataset.color = value;
   b.style.background = value;
-  b.setAttribute("aria-label", name);
+  b.setAttribute("aria-label", t(name));
   return b;
 });
 $("#colors").append(...swatches, customBox);
@@ -108,7 +105,7 @@ function paint() {
   const value = color;
   colorBtn.firstChild.style.background = value;
   for (const b of swatches) b.setAttribute("aria-pressed", b.dataset.color === value);
-  customBox.classList.toggle("on", !Object.values(COLORS).includes(value));
+  customBox.classList.toggle("on", !COLORS.some(([, v]) => v === value));
   custom.value = value;
   const c = new THREE.Color(value);
   // Dark parts get a lighter backdrop so their edges stay visible.
@@ -121,22 +118,22 @@ function paint() {
 
 paint();
 
-const time = (s) => { const min = Math.round(s.seconds / 60), h = Math.floor(min / 60); return `${h ? h + " 小時 " : ""}${min % 60} 分`; };
+const time = (s) => { const min = Math.round(s.seconds / 60), h = Math.floor(min / 60); return h ? t("{h} 小時 {m} 分", { h, m: min % 60 }) : t("{m} 分", { m: min }); };
 function printInfo(m) {
   const line = (textContent, warn) => el("small", { textContent, className: warn ? "warn" : "" });
   const [s] = m.slices, many = m.slices.length > 1;
-  if (!s) return [line("還沒有切片檔，無法估計列印時間")];
+  if (!s) return [line(t("還沒有切片檔，無法估計列印時間"))];
   return [el("div", { className: "facts" },
-    ...m.slices.map((x) => line(`${x.copies > 1 || many ? x.copies + " 件：" : ""}列印約 ${time(x)} · ${x.grams < 10 ? x.grams.toFixed(1) : x.grams.toFixed(0)} g ${x.filament}`)),
-    line(`${s.walls} 層壁 · ${s.bottoms} 層底 · 層高 ${s.layer} mm · ${s.support ? "要支撐" : "免支撐"} · ${s.printer} · ${s.plate}`),
-    ...(m.slices.some((x) => x.stale) ? [line("切片檔比模型舊，請重新切片再印", true)] : []))];
+    ...m.slices.map((x) => line(`${x.copies > 1 || many ? t("{n} 件：", { n: x.copies }) : ""}${t("列印約 {time}", { time: time(x) })} · ${x.grams < 10 ? x.grams.toFixed(1) : x.grams.toFixed(0)} g ${x.filament}`)),
+    line(`${t("{n} 層壁", { n: s.walls })} · ${t("{n} 層底", { n: s.bottoms })} · ${t("層高 {n} mm", { n: s.layer })} · ${s.support ? t("要支撐") : t("免支撐")} · ${s.printer} · ${s.plate}`),
+    ...(m.slices.some((x) => x.stale) ? [line(t("切片檔比模型舊，請重新切片再印"), true)] : []))];
 }
 // Every button of a model in one block; the file you print from comes first.
 function actions(m) {
   const many = m.slices.length > 1;
   const links = m.picture
-    ? [m.print && [`/api/picture/${m.id}.print`, "下載列印檔"], m.slices[0] && [`/api/picture/${m.id}.gcode`, "下載切片檔"]].filter(Boolean)
-    : [...m.slices.map((x) => [`/api/slice/${x.id}`, `下載${x.stale ? "舊" : ""}切片檔${x.copies > 1 || many ? `（${x.copies} 件）` : ""}`, x.stale]), [`/api/model/${m.id}?download`, "下載 STL"]];
+    ? [m.print && [`/api/picture/${m.id}.print`, t("下載列印檔")], m.slices[0] && [`/api/picture/${m.id}.gcode`, t("下載切片檔")]].filter(Boolean)
+    : [...m.slices.map((x) => [`/api/slice/${x.id}`, (x.stale ? t("下載舊切片檔") : t("下載切片檔")) + (x.copies > 1 || many ? t("（{n} 件）", { n: x.copies }) : ""), x.stale]), [`/api/model/${m.id}?download`, t("下載 STL")]];
   return el("div", { className: "acts" }, ...links.map(([href, textContent, stale], i) => el("a", { href, textContent, download: "", className: i || stale ? "" : "main" })), ...printsButton(m));
 }
 
@@ -153,7 +150,7 @@ function loadGeometry(v) {
 }
 async function fetchGeometry(v) {
   const r = await fetch("/api/" + (v.startsWith("tune/") ? v : "mesh/" + v));
-  if (!r.ok) throw new Error(v.startsWith("tune/") && r.status < 500 ? await r.text() : r.status === 404 ? "檔案已更新或不存在，請按「更新」" : "伺服器錯誤 " + r.status);
+  if (!r.ok) throw new Error(v.startsWith("tune/") && r.status < 500 ? said(await r.text()) : r.status === 404 ? t("檔案已更新或不存在，請按「更新」") : t("伺服器錯誤 {n}", { n: r.status }));
   const buffer = await r.arrayBuffer(), [count, triangles] = new Uint32Array(buffer, 0, 2), end = 8 + count * 12;
   const points = new Float32Array(buffer, 8, count * 3), order = new (count > 65535 ? Uint32Array : Uint16Array)(buffer, end, triangles * 3);
   const p = new Float32Array(triangles * 9);
@@ -162,7 +159,7 @@ async function fetchGeometry(v) {
   geo.computeVertexNormals();
   geo.computeBoundingBox();
   geo.computeBoundingSphere();
-  if (!(geo.boundingBox.getSize(new THREE.Vector3()).length() > 0)) throw new Error("模型是空的");
+  if (!(geo.boundingBox.getSize(new THREE.Vector3()).length() > 0)) throw new Error(t("模型是空的"));
   return geo;
 }
 // The child is the cut surface: where a section opens a solid you look at the inside of its far
@@ -177,7 +174,7 @@ function solid(geometry, userData) {
 // Lumina's colour preview (GLB: metres, Y up) as parts in mm, Z up. Only what Lumina writes is supported.
 async function loadPicture(m) {
   const r = await fetch(`/api/picture/${m.id}.${m.picture}?v=${m.v}`);
-  if (!r.ok) throw new Error(r.status === 404 ? "檔案已不存在，請重新整理" : "伺服器錯誤 " + r.status);
+  if (!r.ok) throw new Error(r.status === 404 ? t("檔案已不存在，請重新整理") : t("伺服器錯誤 {n}", { n: r.status }));
   const texture = async (blob) => {
     const t = new THREE.Texture(await createImageBitmap(blob));
     t.colorSpace = THREE.SRGBColorSpace;
@@ -193,7 +190,7 @@ async function loadPicture(m) {
     return [{ geometry: g.toNonIndexed(), map }];
   }
   const buffer = await r.arrayBuffer(), view = new DataView(buffer);
-  if (view.getUint32(0, true) !== 0x46546c67) throw new Error("預覽檔格式不對");
+  if (view.getUint32(0, true) !== 0x46546c67) throw new Error(t("預覽檔格式不對"));
   const jsonSize = view.getUint32(12, true), doc = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 20, jsonSize)));
   const bytes = (v) => new Uint8Array(buffer, 28 + jsonSize + (v.byteOffset || 0), v.byteLength);
   const read = (i) => {
@@ -276,7 +273,7 @@ function choose(x) {
   picked = x;
   if (x) x.material.emissive.set(0x7a5200);
   const name = info.querySelector("summary i");
-  if (name) name.textContent = x ? "｜" + x.userData.model.label : "";
+  if (name) name.textContent = x ? "｜" + said(x.userData.model.label) : "";
   for (const b of info.querySelectorAll("[data-id]")) b.setAttribute("aria-current", b.dataset.id === x?.userData.model.id);
   draw();
 }
@@ -321,7 +318,7 @@ function applyCut() {
   const keep = (cut.axis === 1 ? 1 : -1) * (cut.flip ? -1 : 1);
   plane.normal.set(0, 0, 0).setComponent(cut.axis, keep);
   plane.constant = -keep * at;
-  $("#cutpos").textContent = `${cm(cut.at * size, 2)} cm`;
+  $("#cutpos").textContent = sized(cut.at * size, 2);
   for (const x of shown.children) {
     x.material.clippingPlanes = cut.on ? [plane] : null;
     if (!x.children[0]) continue;
@@ -374,11 +371,11 @@ function showPoints() {
   marks.visible = points.length > 0;
   readout.hidden = !measuring;
   const [a, b] = points;
-  if (!a) readout.textContent = "點模型上的第一點";
-  else if (!b) readout.textContent = `${a.thick ? `這裡厚 ${cm(a.thick)} cm。` : ""}再點第二點量距離`;
+  if (!a) readout.textContent = t("點模型上的第一點");
+  else if (!b) readout.textContent = (a.thick ? t("這裡厚 {size}。", { size: sized(a.thick) }) : "") + t("再點第二點量距離");
   else {
     const d = b.point.clone().sub(a.point);
-    readout.textContent = `距離 ${cm(d.length())} cm（左右 ${cm(Math.abs(d.x))}、前後 ${cm(Math.abs(d.y))}、上下 ${cm(Math.abs(d.z))}）`;
+    readout.textContent = t("距離 {size}（左右 {x}、前後 {y}、上下 {z}）", { size: sized(d.length()), x: len(Math.abs(d.x)), y: len(Math.abs(d.y)), z: len(Math.abs(d.z)) });
   }
   draw();
 }
@@ -399,7 +396,7 @@ function setMeasuring(on) {
 }
 $("#measure").onclick = () => setMeasuring(!measuring);
 addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || printsBox.open) return;
+  if (e.key !== "Escape" || $("dialog[open]")) return;
   if (measuring) setMeasuring(false); else openTasks(false); // unsaved words are kept
 });
 
@@ -460,11 +457,11 @@ function put(group) {
 }
 
 // Compare with an earlier version: green is surface only the current one has, red is surface it lost.
-const WORDS = { names: ["差異", "只看新版", "只看舊版"], same: "形狀沒有差異", differ: "綠色：新版才有的表面，紅色：已移除的表面" };
+const WORDS = { names: [t("差異"), t("只看新版"), t("只看舊版")], same: t("形狀沒有差異"), differ: t("綠色：新版才有的表面，紅色：已移除的表面") };
 async function compare(m, v, out, words = WORDS) {
   const mine = ++token;
   for (const x of info.querySelectorAll(".compare")) x.replaceChildren();
-  out.replaceChildren(el("small", { textContent: words === WORDS ? "比較中…" : "產生中…" }));
+  out.replaceChildren(el("small", { textContent: words === WORDS ? t("比較中…") : t("產生中…") }));
   try {
     const [now, old, { area, split, volume }] = await Promise.all([loadGeometry(m.v), loadGeometry(v.id), import("/compare.js")]);
     if (mine !== token) return;
@@ -501,20 +498,20 @@ async function compare(m, v, out, words = WORDS) {
     put(group);
     fit(camera.position.clone());
     const va = volume(a) / 1000, vb = volume(b) / 1000, change = area(added.changed) + area(lost.changed);
-    const dims = (s) => `${cm(s.x)} × ${cm(s.y)} × ${cm(s.z)}`;
+    const dims = (s) => `${len(s.x)} × ${len(s.y)} × ${len(s.z)}`;
     out.replaceChildren(...[
       change < 0.01 ? words.same : words.differ,
-      dims(sa) === dims(sb) ? "外框尺寸沒變" : `外框 ${dims(sb)} → ${dims(sa)} cm`,
-      `體積 ${vb.toFixed(2)} → ${va.toFixed(2)} cm³（${va >= vb ? "+" : ""}${((va / vb - 1) * 100).toFixed(1)}%）`,
+      dims(sa) === dims(sb) ? t("外框尺寸沒變") : t("外框 {old} → {now}", { old: dims(sb), now: `${dims(sa)} ${unit}` }),
+      t("體積 {old} → {now} cm³（{change}%）", { old: vb.toFixed(2), now: va.toFixed(2), change: (va >= vb ? "+" : "") + ((va / vb - 1) * 100).toFixed(1) }),
     ].map((textContent) => el("small", { textContent })), ...buttons);
     return true;
   } catch (e) {
-    if (mine === token) out.replaceChildren(el("small", { className: "warn", textContent: words === WORDS ? `無法比較：${e.message}` : e instanceof TypeError ? "連線失敗，登入可能已過期，請重新整理" : e.message }));
+    if (mine === token) out.replaceChildren(el("small", { className: "warn", textContent: words === WORDS ? t("無法比較：{why}", { why: e.message }) : e instanceof TypeError ? t("連線失敗，登入可能已過期，請重新整理") : e.message }));
   }
 }
 // Try other sizes: letting go of a slider makes the shape on the Mac and shows it against the current one.
 // The project is never changed. The last numbers stay in this browser.
-const TRIED = { names: ["差異", "只看調整後", "只看原本"], same: "和原本一樣", differ: "綠色：調整後才有的表面，紅色：已移除的表面" };
+const TRIED = { names: [t("差異"), t("只看調整後"), t("只看原本")], same: t("和原本一樣"), differ: t("綠色：調整後才有的表面，紅色：已移除的表面") };
 let tuneOpen = false;
 function tuneInfo(m) {
   if (!m.tune) return [];
@@ -525,11 +522,11 @@ function tuneInfo(m) {
   const rows = controls.map((c) => {
     const value = el("output"), at = el("input", { type: "range", min: c.min, max: c.max, step: c.step });
     at.value = last[c.id] ?? c.value;
-    at.setAttribute("aria-label", c.label);
+    at.setAttribute("aria-label", said(c.label));
     at.oninput = () => { value.textContent = show(c, at.value); };
     at.oninput();
     at.onchange = apply;
-    return { c, at, box: el("label", {}, el("span", { textContent: c.label }), value, at, el("small", { textContent: `原本 ${show(c, c.value)}。${c.hint}` })) };
+    return { c, at, box: el("label", {}, el("span", { textContent: said(c.label) }), value, at, el("small", { textContent: t("原本 {size}。{hint}", { size: show(c, c.value), hint: said(c.hint) }) })) };
   });
   async function apply() {
     const values = Object.fromEntries(rows.map(({ c, at }) => [c.id, String(Number(at.value))])), query = new URLSearchParams(values);
@@ -537,22 +534,22 @@ function tuneInfo(m) {
     save.replaceChildren();
     if (rows.every(({ c, at }) => Number(at.value) === c.value)) { out.replaceChildren(); return reset(); }
     if (await compare({ ...m, v: `tune/${m.id}.mesh?${query}&design=${design}` }, { id: m.v }, out, TRIED)) {
-      save.replaceChildren(el("a", { href: `/api/tune/${m.id}.stl?${query}`, textContent: "下載調整後的 STL", download: "" }), el("button", { type: "button", textContent: "回到原本", onclick: reset }));
+      save.replaceChildren(el("a", { href: `/api/tune/${m.id}.stl?${query}`, textContent: t("下載調整後的 STL"), download: "" }), el("button", { type: "button", textContent: t("回到原本"), onclick: reset }));
     }
   }
   function reset() { store.set(key, "{}"); open(m); }
-  const box = el("details", { className: "tune", open: tuneOpen }, el("summary", { textContent: "調整尺寸" }),
-    ...(note ? [el("small", { textContent: note })] : []), ...rows.map((r) => r.box),
-    ...(rows.some(({ c, at }) => Number(at.value) !== c.value) ? [el("button", { type: "button", textContent: "套用上次的數字", onclick: (e) => { e.target.remove(); apply(); } })] : []), out, save);
+  const box = el("details", { className: "tune", open: tuneOpen }, el("summary", { textContent: t("調整尺寸") }),
+    ...(note ? [el("small", { textContent: said(note) })] : []), ...rows.map((r) => r.box),
+    ...(rows.some(({ c, at }) => Number(at.value) !== c.value) ? [el("button", { type: "button", textContent: t("套用上次的數字"), onclick: (e) => { e.target.remove(); apply(); } })] : []), out, save);
   box.ontoggle = (e) => { e.stopPropagation(); tuneOpen = box.open; };
   return [box];
 }
 function versionInfo(m) {
-  if (!m.versions?.length) return [el("small", { textContent: "還沒有舊版可比較，之後有更新會自動保留" })];
+  if (!m.versions?.length) return [el("small", { textContent: t("還沒有舊版可比較，之後有更新會自動保留") })];
   const out = el("div", { className: "compare" });
-  const choice = el("select", {}, el("option", { value: "", textContent: "和舊版比較…" }),
-    ...m.versions.map((v, i) => el("option", { value: i, textContent: `${when(v.mtime)} 的版本${v.note ? `（${v.note}）` : ""}` })));
-  choice.setAttribute("aria-label", "和舊版比較");
+  const choice = el("select", {}, el("option", { value: "", textContent: t("和舊版比較…") }),
+    ...m.versions.map((v, i) => el("option", { value: i, textContent: t("{time} 的版本", { time: when(v.mtime) }) + (v.note ? t("（{note}）", { note: said(v.note) }) : "") })));
+  choice.setAttribute("aria-label", t("和舊版比較"));
   choice.onchange = () => (choice.value === "" ? open(m) : compare(m, m.versions[choice.value], out));
   return [choice, out];
 }
@@ -561,15 +558,16 @@ let openSize = null, openModel = null;
 function showInfo(m) {
   const s = openSize, wide = innerWidth >= 1100;
   const gap = (textContent) => el("s", { textContent });
-  const side = (name, mm) => el("span", {}, name + " ", el("b", { textContent: cm(mm, 2) }));
+  const side = (name, mm) => el("span", {}, name + " ", el("b", { textContent: len(mm, 2) }));
   const skip = (textContent) => el("i", { hidden: true, textContent }); // read as text, not shown
-  const dims = el("div", { className: "dims", hidden: m.picture === "png" }, side("長", s.x), skip(" × "), side("寬", s.y), skip(" × "), side("高", s.z), skip(" cm"));
+  const dims = el("div", { className: "dims", hidden: m.picture === "png" }, side(t("長"), s.x), skip(" × "), side(t("寬"), s.y), skip(" × "), side(t("高"), s.z), skip(` ${unit}`));
+  for (const b of dims.querySelectorAll("b")) b.dataset.unit = unit;
   const box = el("details", { open: (store.get("infoOpen") ?? (wide ? "1" : "0")) === "1" },
-    el("summary", {}, el("strong", {}, el("small", { textContent: m.title }), gap("｜"), m.label, ...(m.kind === "main" ? [] : [gap("｜"), el("span", { textContent: KINDS[m.kind] })]), el("i"))),
+    el("summary", {}, el("strong", {}, el("small", { textContent: said(m.title) }), gap("｜"), said(m.label), ...(m.kind === "main" ? [] : [gap("｜"), el("span", { textContent: KINDS[m.kind] })]), el("i"))),
     el("div", { className: "body" }, dims,
       ...(m.parts ? partInfo(m) : [
         ...(m.picture ? pictureInfo(m) : [...printInfo(m), actions(m), ...tuneInfo(m), ...versionInfo(m)]),
-        el("small", { className: "path", textContent: `${m.source} · ${m.file}` })])));
+        el("small", { className: "path", textContent: `${said(m.source)} · ${m.file}` })])));
   const place = () => document.body.classList.toggle("details", box.open);
   box.ontoggle = () => { store.set("infoOpen", box.open ? "1" : "0"); place(); };
   place();
@@ -586,7 +584,7 @@ async function open(m) {
   history.replaceState(null, "", "#" + m.id);
   mark();
   const title = info.querySelector("summary strong"); // the card keeps its size while the next model loads
-  (title || info).textContent = `載入 ${m.label}…`;
+  (title || info).textContent = t("載入 {name}…", { name: said(m.label) });
   info.classList.toggle("busy", Boolean(title));
   apartBtn.hidden = true;
   // A picture alone has no real size, so there is nothing to measure or cut.
@@ -610,32 +608,31 @@ async function open(m) {
     if (mine !== token) return;
     put(null);
     info.classList.remove("busy");
-    info.textContent = `打不開 ${m.label}：${e.message}`;
+    info.textContent = t("打不開 {name}：{why}", { name: said(m.label), why: e.message });
   }
 }
 function pictureInfo(m) {
   const colors = el("div", { className: "inks" }, ...m.colors.map((c) => { const i = el("i", { title: c }); i.style.background = c; return i; }));
-  const facts = [!m.figure && m.colors.length && `${m.colors.length} 種耗材`, m.layer && `層高 ${[m.layer].flat().join("／")} mm`, m.swaps && `換色 ${m.swaps} 次`].filter(Boolean);
+  const facts = [!m.figure && m.colors.length && t("{n} 種耗材", { n: m.colors.length }), m.layer && t("層高 {n} mm", { n: [m.layer].flat().join("／") }), m.swaps && t("換色 {n} 次", { n: m.swaps })].filter(Boolean);
   const [s] = m.slices, line = (textContent) => el("small", { textContent });
-  const lines = [...(s ? [line(`列印約 ${time(s)} · ${s.grams.toFixed(0)} g ${s.filament} · ${s.printer} · ${s.plate}`)] : []), ...(facts.length ? [line(facts.join(" · "))] : []),
-    ...(m.picture === "png" ? [line("這件作品沒有 3D 預覽，只顯示圖片")] : [])];
+  const lines = [...(s ? [line(`${t("列印約 {time}", { time: time(s) })} · ${s.grams.toFixed(0)} g ${s.filament} · ${s.printer} · ${s.plate}`)] : []), ...(facts.length ? [line(facts.join(" · "))] : []),
+    ...(m.picture === "png" ? [line(t("這件作品沒有 3D 預覽，只顯示圖片"))] : [])];
   return [...(m.colors.length ? [colors] : []), ...(lines.length ? [el("div", { className: "facts" }, ...lines)] : []),
     ...(m.note ? [line(m.note)] : []), actions(m),
-    ...(m.steps?.length ? [el("details", { className: "steps", open: true, ontoggle: (e) => e.stopPropagation() }, el("summary", { textContent: "列印步驟" }), el("ol", {}, ...m.steps.map((t) => el("li", { textContent: t }))))] : [])];
+    ...(m.steps?.length ? [el("details", { className: "steps", open: true, ontoggle: (e) => e.stopPropagation() }, el("summary", { textContent: t("列印步驟") }), el("ol", {}, ...m.steps.map((step) => el("li", { textContent: step }))))] : [])];
 }
 function partInfo(m) {
   const buttons = m.parts.map((p) => {
-    const b = el("button", { textContent: `${p.model.label} ×${p.places.length}`, title: "打開這個零件", onclick: () => open(p.model) });
+    const b = el("button", { textContent: `${said(p.model.label)} ×${p.places.length}`, title: t("打開這個零件"), onclick: () => open(p.model) });
     b.dataset.id = p.model.id;
     return b;
   });
-  return [el("small", { textContent: "點畫面上的零件看名稱，點下面的按鈕打開零件" }),
-    ...(m.problem ? [el("small", { className: "warn", textContent: m.problem })] : []),
-    ...(m.missing.length ? [el("small", { className: "warn", textContent: `缺少 ${m.missing.length} 種零件：${m.missing.join("、")}` })] : []), el("div", { className: "parts" }, ...buttons)];
+  return [el("small", { textContent: t("點畫面上的零件看名稱，點下面的按鈕打開零件") }),
+    ...(m.problem ? [el("small", { className: "warn", textContent: said(m.problem) })] : []),
+    ...(m.missing.length ? [el("small", { className: "warn", textContent: t("缺少 {n} 種零件：{names}", { n: m.missing.length, names: m.missing.join(t("、")) }) })] : []), el("div", { className: "parts" }, ...buttons)];
 }
 
-const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
-const KINDS = { main: "", test: "試印件", old: "舊版" };
+const KINDS = { main: "", test: t("試印件"), old: t("舊版") };
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem("folders")) || {}; } catch { /* storage may be blocked; use defaults */ }
 
@@ -708,25 +705,24 @@ function markSeen(m) {
   for (const b of list.querySelectorAll("button")) if (b.dataset.id === m.id) b.querySelector(".fresh")?.remove();
 }
 function item(m) {
-  const t = new Date(m.mtime).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
   const last = m.log?.at(-1), tag = (textContent, className) => el("b", { textContent, className });
   const tags = [
-    !m.parts && m.kind !== "old" && seen[m.id] !== m.v && tag(seen[m.id] ? "有新版" : "新", "fresh"),
-    m.slices?.some((x) => x.stale) && tag("切片過期", "warn"),
+    !m.parts && m.kind !== "old" && seen[m.id] !== m.v && tag(seen[m.id] ? t("有新版") : t("新"), "fresh"),
+    m.slices?.some((x) => x.stale) && tag(t("切片過期"), "warn"),
     last && tag(RESULTS[last.result], last.result === "good" ? "good" : "warn"),
   ].filter(Boolean);
-  const b = el("button", { onclick: () => open(models.find((x) => x.id === m.id) || m), title: m.parts ? "" : `${m.source} · ${m.file}` }, thumb(m),
-    el("span", {}, m.label, ...tags, el("small", { textContent: m.parts ? `${m.parts.reduce((n, p) => n + p.places.length, 0)} 件` : t })));
+  const b = el("button", { onclick: () => open(models.find((x) => x.id === m.id) || m), title: m.parts ? "" : `${said(m.source)} · ${m.file}` }, thumb(m),
+    el("span", {}, said(m.label), ...tags, el("small", { textContent: m.parts ? t("{n} 件", { n: m.parts.reduce((n, p) => n + p.places.length, 0) }) : when(m.mtime) })));
   b.dataset.id = m.id;
   b.onpointerenter = () => { if (!m.picture) for (const p of m.parts || [{ model: m }]) loadGeometry(p.model.v).catch(() => {}); }; // likely the next one
   b.setAttribute("aria-current", m.id === current);
   return b;
 }
 function folder(key, title, count, byDefault, forced, kids) {
-  const d = el("details", { open: forced || (saved[key] ?? byDefault) },
+  const d = el("details", { open: forced || (saved[key] ?? byDefault) }, // key: the folder's own title, then maybe /test or /old
     el("summary", {}, el("span", { textContent: title }), el("em", { textContent: count })), ...kids);
   d.firstChild.onclick = () => { // runs before the toggle, and only on a real click
-    if (!key.includes("/")) setScope({ title });
+    if (!key.includes("/")) setScope({ title: key });
     if (forced) return;
     saved[key] = !d.open;
     try { localStorage.setItem("folders", JSON.stringify(saved)); } catch { /* storage may be blocked; use defaults */ }
@@ -736,7 +732,7 @@ function folder(key, title, count, byDefault, forced, kids) {
 function render() {
   const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
   const hits = models.filter((m) => {
-    const text = `${m.title} ${m.label} ${KINDS[m.kind]} ${m.file || ""} ${m.source || ""}`.toLowerCase();
+    const text = `${m.title} ${said(m.title)} ${m.label} ${said(m.label)} ${KINDS[m.kind]} ${m.file || ""} ${m.source || ""}`.toLowerCase();
     return words.every((w) => text.includes(w));
   });
   watcher.disconnect();
@@ -750,24 +746,23 @@ function render() {
       const ms = of(k);
       if (ms.length) kids.push(folder(`${title}/${k}`, KINDS[k], ms.length, false, forced, ms.map(item)));
     }
-    return folder(title, title, mine.filter((m) => !m.parts).length, mine.some((m) => m.id === current), forced, kids);
+    return folder(title, said(title), mine.filter((m) => !m.parts).length, mine.some((m) => m.id === current), forced, kids);
   }));
-  if (!hits.length) list.textContent = models.length ? "找不到符合的模型" : "沒有 STL 模型";
+  if (!hits.length) list.textContent = models.length ? t("找不到符合的模型") : t("沒有 STL 模型");
 }
 function mark() {
   for (const b of list.querySelectorAll("button")) b.setAttribute("aria-current", b.dataset.id === current);
 }
 // Task list, shared with the AIs, who use the model-tasks command.
 const taskBtn = $("#taskbtn"), taskPanel = $("#taskpanel");
-const STATUS = { doing: "進行中", review: "待 review", todo: "待辦", done: "完成" };
-const TYPES = { add: "新增", change: "修改", review: "Review", note: "備註" };
+const STATUS = { doing: t("進行中"), review: t("待 review"), todo: t("待辦"), done: t("完成") };
+const TYPES = { add: t("新增"), change: t("修改"), review: "Review", note: t("備註") };
 const opened = new Set();
 let lastTasks = "", tasks = [], scope = null, showAll = false;
 // scope is the model being viewed, or { title } after clicking a whole folder.
 function setScope(s) { scope = s; showAll = false; renderTasks(); }
-const inScope = (t) => showAll || !scope ||
-  (t.project === scope.title && (!scope.stem || !t.models.length || t.models.includes(scope.stem)));
-const when = (at) => new Date(at).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+const inScope = (x) => showAll || !scope ||
+  (x.project === scope.title && (!scope.stem || !x.models.length || x.models.includes(scope.stem)));
 function fold(key, title, right, kids) {
   const d = el("details", { open: opened.has(key) }, el("summary", {}, el("span", { textContent: title }), el("em", { textContent: right })), ...kids);
   d.ontoggle = () => { d.open ? opened.add(key) : opened.delete(key); };
@@ -789,39 +784,39 @@ function taskForm(url, fields, buttonText, keys, body) {
     out.textContent = "";
     try {
       const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body()) });
-      if (!r.ok) throw new Error(r.status < 500 ? await r.text() : "伺服器錯誤");
+      if (!r.ok) throw new Error(r.status < 500 ? said(await r.text()) : t("伺服器錯誤"));
       for (const k of keys) drafts.delete(k);
       document.activeElement.blur();
       await loadTasks(true);
     } catch (err) {
-      out.textContent = `沒有儲存：${err instanceof TypeError ? "連線失敗，登入可能已過期，請重新整理" : err.message}`;
+      out.textContent = t("沒有儲存：{why}", { why: err instanceof TypeError ? t("連線失敗，登入可能已過期，請重新整理") : err.message });
       button.disabled = false;
     }
   };
   return form;
 }
-function replyForm(t) {
-  const key = `reply${t.id}`;
-  const text = draftField("textarea", key, { placeholder: "寫意見（可留空，只改狀態）" });
-  text.setAttribute("aria-label", "意見");
-  const status = el("select", {}, el("option", { value: "", textContent: `維持「${STATUS[t.status]}」` }),
-    ...Object.entries(STATUS).filter(([s]) => s !== t.status).map(([value, name]) => el("option", { value, textContent: `改成「${name}」` })));
-  status.setAttribute("aria-label", "狀態");
-  return taskForm(`/api/tasks/${t.id}`, (b) => [text, el("div", {}, status, b)], "儲存", [key], () => ({ text: text.value, status: status.value }));
+function replyForm(task) {
+  const key = `reply${task.id}`;
+  const text = draftField("textarea", key, { placeholder: t("寫意見（可留空，只改狀態）") });
+  text.setAttribute("aria-label", t("意見"));
+  const status = el("select", {}, el("option", { value: "", textContent: t("維持「{status}」", { status: STATUS[task.status] }) }),
+    ...Object.entries(STATUS).filter(([s]) => s !== task.status).map(([value, name]) => el("option", { value, textContent: t("改成「{status}」", { status: name }) })));
+  status.setAttribute("aria-label", t("狀態"));
+  return taskForm(`/api/tasks/${task.id}`, (b) => [text, el("div", {}, status, b)], t("儲存"), [key], () => ({ text: text.value, status: status.value }));
 }
 
 // Print records: how each real print came out.
-const RESULTS = { good: "合用", adjust: "要調整", failed: "失敗" };
+const RESULTS = { good: t("合用"), adjust: t("要調整"), failed: t("失敗") };
 const printsBox = $("#prints");
 let printsOf = null;
 function printsButton(m) {
   const last = m.log.at(-1);
-  return [el("button", { textContent: `列印紀錄${m.log.length ? `（${m.log.length}）` : ""}`, onclick: () => openPrints(m) }),
-    ...(last ? [el("small", { className: last.result === "good" ? "" : "warn", textContent: `最近一次：${RESULTS[last.result]}${last.v === m.v ? "" : "（印的是舊版）"}` })] : [])];
+  return [el("button", { textContent: m.log.length ? t("列印紀錄（{n}）", { n: m.log.length }) : t("列印紀錄"), onclick: () => openPrints(m) }),
+    ...(last ? [el("small", { className: last.result === "good" ? "" : "warn", textContent: t("最近一次：{result}", { result: RESULTS[last.result] }) + (last.v === m.v ? "" : t("（印的是舊版）")) })] : [])];
 }
 // Shrinking also drops the camera's location data.
 async function shrink(file) {
-  const image = await createImageBitmap(file).catch(() => { throw new Error(`「${file.name}」打不開，請用 JPG 或 PNG`); });
+  const image = await createImageBitmap(file).catch(() => { throw new Error(t("「{name}」打不開，請用 JPG 或 PNG", { name: file.name })); });
   const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
   const c = el("canvas", { width: Math.round(image.width * scale), height: Math.round(image.height * scale) }), pen = c.getContext("2d");
   pen.fillStyle = "#fff";
@@ -831,80 +826,80 @@ async function shrink(file) {
 }
 async function post(url, body) {
   const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
-    .catch(() => { throw new Error("連線失敗，登入可能已過期，請重新整理"); });
-  if (!r.ok) throw new Error(r.status < 500 ? await r.text() : "伺服器錯誤");
+    .catch(() => { throw new Error(t("連線失敗，登入可能已過期，請重新整理")); });
+  if (!r.ok) throw new Error(r.status < 500 ? said(await r.text()) : t("伺服器錯誤"));
   return r.json();
 }
 async function sendPrint(url, body) { await post(url, body); await refresh(); }
 function openPrints(m) {
   printsOf = m.id;
-  const out = el("output"), button = el("button", { textContent: "儲存" });
-  const result = el("select", { required: true }, el("option", { value: "", textContent: "結果如何？" }), ...Object.entries(RESULTS).map(([value, textContent]) => el("option", { value, textContent })));
-  result.setAttribute("aria-label", "結果");
-  const text = el("textarea", { placeholder: "備註，例如用了什麼材料、哪裡太緊（可留空）", maxLength: 4000 });
-  text.setAttribute("aria-label", "備註");
+  const out = el("output"), button = el("button", { textContent: t("儲存") });
+  const result = el("select", { required: true }, el("option", { value: "", textContent: t("結果如何？") }), ...Object.entries(RESULTS).map(([value, textContent]) => el("option", { value, textContent })));
+  result.setAttribute("aria-label", t("結果"));
+  const text = el("textarea", { placeholder: t("備註，例如用了什麼材料、哪裡太緊（可留空）"), maxLength: 4000 });
+  text.setAttribute("aria-label", t("備註"));
   const photos = el("input", { type: "file", accept: "image/*", multiple: true });
-  photos.setAttribute("aria-label", "照片，最多 4 張");
-  const form = el("form", {}, result, text, el("label", {}, el("small", { textContent: "照片（最多 4 張）" }), photos), el("div", {}, button), out);
+  photos.setAttribute("aria-label", t("照片，最多 4 張"));
+  const form = el("form", {}, result, text, el("label", {}, el("small", { textContent: t("照片（最多 4 張）") }), photos), el("div", {}, button), out);
   form.onsubmit = async (e) => {
     e.preventDefault();
     button.disabled = true;
     out.textContent = "";
     try {
-      if (photos.files.length > 4) throw new Error("一次最多 4 張照片");
+      if (photos.files.length > 4) throw new Error(t("一次最多 4 張照片"));
       const shots = [];
       for (const f of photos.files) shots.push(await shrink(f));
       await sendPrint(`/api/prints/${m.id}`, { result: result.value, text: text.value, photos: shots });
       form.reset();
-    } catch (err) { out.textContent = `沒有儲存：${err.message}`; }
+    } catch (err) { out.textContent = t("沒有儲存：{why}", { why: err.message }); }
     button.disabled = false;
   };
-  printsBox.replaceChildren(el("header", {}, el("strong", { textContent: `列印紀錄｜${m.label}` }), el("button", { textContent: "關閉", onclick: () => printsBox.close() })), form, el("div", { className: "records" }));
+  printsBox.replaceChildren(el("header", {}, el("strong", { textContent: t("列印紀錄｜{name}", { name: said(m.label) }) }), el("button", { textContent: t("關閉"), onclick: () => printsBox.close() })), form, el("div", { className: "records" }));
   showRecords(m);
   if (!printsBox.open) printsBox.showModal();
 }
 function showRecords(m) {
   const rows = [...m.log].reverse().map((e) => {
-    const remove = el("button", { textContent: "刪除", onclick: async () => {
-      if (!confirm("刪除這筆紀錄和照片？")) return;
+    const remove = el("button", { textContent: t("刪除"), onclick: async () => {
+      if (!confirm(t("刪除這筆紀錄和照片？"))) return;
       remove.disabled = true;
-      try { await sendPrint(`/api/prints/${m.id}/${e.id}/delete`, {}); } catch (err) { remove.disabled = false; alert(`沒有刪除：${err.message}`); }
+      try { await sendPrint(`/api/prints/${m.id}/${e.id}/delete`, {}); } catch (err) { remove.disabled = false; alert(t("沒有刪除：{why}", { why: err.message })); }
     } });
-    return el("article", { className: e.result }, el("div", {}, el("strong", { textContent: RESULTS[e.result] }), el("small", { textContent: `${when(e.at)}${e.v === m.v ? "" : " · 舊版模型"}` }), remove),
+    return el("article", { className: e.result }, el("div", {}, el("strong", { textContent: RESULTS[e.result] }), el("small", { textContent: `${when(e.at)}${e.v === m.v ? "" : t(" · 舊版模型")}` }), remove),
       ...(e.text ? [el("p", { textContent: e.text })] : []),
-      ...e.photos.map((p) => el("a", { href: `/api/photo/${p}.jpg`, target: "_blank" }, el("img", { src: `/api/photo/${p}.jpg`, alt: "列印照片", loading: "lazy" }))));
+      ...e.photos.map((p) => el("a", { href: `/api/photo/${p}.jpg`, target: "_blank" }, el("img", { src: `/api/photo/${p}.jpg`, alt: t("列印照片"), loading: "lazy" }))));
   });
-  printsBox.querySelector(".records").replaceChildren(...(rows.length ? rows : [el("p", { textContent: "還沒有紀錄" })]));
+  printsBox.querySelector(".records").replaceChildren(...(rows.length ? rows : [el("p", { textContent: t("還沒有紀錄") })]));
 }
 printsBox.onclose = () => { printsOf = null; };
 
 let adding = false;
 function addForm() {
-  const title = draftField("input", "title", { placeholder: "要做什麼？", required: true, maxLength: 200 });
-  title.setAttribute("aria-label", "任務標題");
-  const text = draftField("textarea", "text", { placeholder: "說明（可留空）" });
-  text.setAttribute("aria-label", "說明");
+  const title = draftField("input", "title", { placeholder: t("要做什麼？"), required: true, maxLength: 200 });
+  title.setAttribute("aria-label", t("任務標題"));
+  const text = draftField("textarea", "text", { placeholder: t("說明（可留空）") });
+  text.setAttribute("aria-label", t("說明"));
   const target = scope;
-  const form = taskForm("/api/tasks", (b) => [el("small", { textContent: `加到：${target.title}${target.label ? "｜" + target.label : "（整個資料夾）"}` }), title, text, el("div", {}, b)],
-    "新增任務", ["title", "text"], () => ({ title: title.value, text: text.value, project: target.title, model: target.stem }));
+  const form = taskForm("/api/tasks", (b) => [el("small", { textContent: t("加到：{where}", { where: said(target.title) + (target.label ? "｜" + said(target.label) : t("（整個資料夾）")) }) }), title, text, el("div", {}, b)],
+    t("新增任務"), ["title", "text"], () => ({ title: title.value, text: text.value, project: target.title, model: target.stem }));
   const submit = form.onsubmit;
   form.onsubmit = async (e) => { adding = false; await submit(e); if (form.isConnected) adding = true; };
   return form;
 }
 function renderTasks() {
-  const last = (t) => t.log.at(-1);
+  const last = (x) => x.log.at(-1);
   const mine = tasks.filter(inScope);
-  const rows = (s) => mine.filter((t) => t.status === s).sort((a, b) => Date.parse(last(b).at) - Date.parse(last(a).at)).map((t) =>
-    fold(t.id, t.title, STATUS[t.status], [replyForm(t), ...[...t.log].reverse().map((e) =>
-      el("p", {}, el("small", { textContent: `${e.by} · ${TYPES[e.type] || e.type} · ${when(e.at)}${e.status ? " · → " + (STATUS[e.status] || e.status) : ""}` }), e.text || "", ...(e.marks ? [markLinks(e.marks)] : [])))]));
+  const rows = (s) => mine.filter((x) => x.status === s).sort((a, b) => Date.parse(last(b).at) - Date.parse(last(a).at)).map((x) =>
+    fold(x.id, x.title, STATUS[x.status], [replyForm(x), ...[...x.log].reverse().map((e) =>
+      el("p", {}, el("small", { textContent: `${said(e.by)} · ${TYPES[e.type] || e.type} · ${when(e.at)}${e.status ? " · → " + (STATUS[e.status] || e.status) : ""}` }), e.text || "", ...(e.marks ? [markLinks(e.marks)] : [])))]));
   const open = ["doing", "review", "todo"].flatMap(rows), done = rows("done");
-  taskBtn.textContent = `任務 ${open.length}`;
-  const where = showAll || !scope ? "全部任務" : scope.label || scope.title;
+  taskBtn.textContent = t("任務 {n}", { n: open.length });
+  const where = showAll || !scope ? t("全部任務") : said(scope.label || scope.title);
   const head = el("div", { id: "taskhead" }, el("strong", { textContent: where }));
-  if (scope && !showAll) head.append(el("button", { textContent: adding ? "取消" : "新增", onclick: () => { adding = !adding; renderTasks(); if (adding) taskPanel.querySelector("form input")?.focus(); } }));
-  if (scope) head.append(el("button", { textContent: showAll ? "只看選取的" : "看全部", onclick: () => { showAll = !showAll; renderTasks(); } }));
-  taskPanel.replaceChildren(head, ...(adding && scope && !showAll ? [addForm()] : []), ...(open.length ? open : [el("p", { textContent: "沒有未完成的任務" })]),
-    ...(done.length ? [fold("done", "已完成", done.length, done)] : []));
+  if (scope && !showAll) head.append(el("button", { textContent: adding ? t("取消") : t("新增"), onclick: () => { adding = !adding; renderTasks(); if (adding) taskPanel.querySelector("form input")?.focus(); } }));
+  if (scope) head.append(el("button", { textContent: showAll ? t("只看選取的") : t("看全部"), onclick: () => { showAll = !showAll; renderTasks(); } }));
+  taskPanel.replaceChildren(head, ...(adding && scope && !showAll ? [addForm()] : []), ...(open.length ? open : [el("p", { textContent: t("沒有未完成的任務") })]),
+    ...(done.length ? [fold("done", t("已完成"), done.length, done)] : []));
 }
 async function loadTasks(force) {
   if (!force && typing()) return; // never redraw under someone's cursor
@@ -917,7 +912,7 @@ async function loadTasks(force) {
     lastTasks = text;
     renderTasks();
   } catch {
-    taskBtn.textContent = "任務（讀取失敗）";
+    taskBtn.textContent = t("任務（讀取失敗）");
     lastTasks = "";
   }
 }
@@ -950,7 +945,7 @@ const viewNow = () => ({ eye: hundredths(camera.position), target: hundredths(co
 function addMark(u, line) {
   if (!u) return;
   const d = draft();
-  if (d.marks.length >= MOST_MARKS) { $("#markhint").textContent = `最多 ${MOST_MARKS} 個標記，請先存成任務`; return draw(); }
+  if (d.marks.length >= MOST_MARKS) { $("#markhint").textContent = t("最多 {n} 個標記，請先存成任務", { n: MOST_MARKS }); return draw(); }
   const { id, v } = u.mesh.userData.model;
   const mark = { id, v, piece: shown.children.indexOf(u.mesh), at: onFile(u), normal: hundredths(u.normal.clone().transformDirection(u.mesh.matrixWorld.clone().invert())),
     thick: Math.round(thickness(u) * 100) / 100, inside: u.onCut, line: line || null, view: viewNow() };
@@ -1029,7 +1024,7 @@ function shoot(marks) {
 }
 function showMarks() {
   const n = (shown && markDrafts.get(shown.userData.model.id)?.marks.length) || 0;
-  markBtn.textContent = n && !marking ? `標記（${n}）` : "標記";
+  markBtn.textContent = n && !marking ? t("標記（{n}）", { n }) : t("標記");
   markBtn.setAttribute("aria-pressed", marking);
   marker.hidden = !marking;
   main.classList.toggle("marking", marking);
@@ -1040,7 +1035,7 @@ function showMarks() {
     const d = draft();
     if (markText.value !== d.text) markText.value = d.text;
     $("#markundo").disabled = $("#marksave").disabled = !d.marks.length;
-    $("#markhint").textContent = d.marks.length ? `${d.marks.length} 個標記` : tracing ? "拖曳圈出要改的地方" : "點要改的地方";
+    $("#markhint").textContent = d.marks.length ? t("{n} 個標記", { n: d.marks.length }) : tracing ? t("拖曳圈出要改的地方") : t("點要改的地方");
     marker.querySelector("output").textContent = "";
   }
   draw();
@@ -1077,32 +1072,32 @@ marker.onsubmit = async (e) => {
   const save = $("#marksave"), out = marker.querySelector("output");
   if (!marks.length || save.disabled) return;
   save.disabled = true;
-  save.textContent = "儲存中…";
+  save.textContent = t("儲存中…");
   out.textContent = "";
   try {
     const { task } = await post("/api/marks", { open: m.id, text: d.text, marks, shots });
     if (markDrafts.get(m.id) === d) markDrafts.delete(m.id);
     if (shown?.userData.model.id === m.id) setMarking(false);
     await loadTasks(true);
-    notice.replaceChildren("已存成任務，AI 看得到標記和圖片", el("button", { textContent: "看任務", onclick: () => { notice.hidden = true; opened.add(task); openTasks(true); renderTasks(); } }));
+    notice.replaceChildren(t("已存成任務，AI 看得到標記和圖片"), el("button", { textContent: t("看任務"), onclick: () => { notice.hidden = true; opened.add(task); openTasks(true); renderTasks(); } }));
     notice.hidden = false;
   } catch (err) {
     save.disabled = false;
-    out.textContent = `沒有儲存：${err.message}`;
+    out.textContent = t("沒有儲存：{why}", { why: err.message });
   }
-  save.textContent = "存成任務";
+  save.textContent = t("存成任務");
 };
 // Saved marks, from the task list.
 function markLinks(id) {
   const src = `/api/marks/${id}-1.jpg`;
-  return el("span", { className: "marked" }, el("a", { href: src, target: "_blank" }, el("img", { src, alt: "標記的圖片", loading: "lazy" })),
-    el("button", { type: "button", textContent: "在模型上看", onclick: (e) => seeMarks(id).catch((err) => { e.target.textContent = err instanceof TypeError ? "連線失敗，請重新整理" : err.message; }) }));
+  return el("span", { className: "marked" }, el("a", { href: src, target: "_blank" }, el("img", { src, alt: t("標記的圖片"), loading: "lazy" })),
+    el("button", { type: "button", textContent: t("在模型上看"), onclick: (e) => seeMarks(id).catch((err) => { e.target.textContent = err instanceof TypeError ? t("連線失敗，請重新整理") : err.message; }) }));
 }
 async function seeMarks(id) {
   const r = await fetch(`/api/marks/${id}.json`);
-  if (!r.ok) throw new Error("找不到這份標記");
+  if (!r.ok) throw new Error(t("找不到這份標記"));
   const doc = await r.json(), m = models.find((x) => x.id === doc.open);
-  if (!m) throw new Error("這個模型已移除或搬走");
+  if (!m) throw new Error(t("這個模型已移除或搬走"));
   const now = shown?.userData;
   if (now?.model.id !== m.id || now.model.v !== m.v || now.compared || current !== m.id) await open(m);
   if (current !== m.id || shown?.userData.model.id !== m.id) return; // something else was opened meanwhile
@@ -1113,8 +1108,8 @@ async function seeMarks(id) {
   makeRoom();
   if (innerWidth <= 700) openTasks(false);
   const old = doc.marks.some((x) => models.find((y) => y.id === x.id)?.v !== x.v);
-  $("#seeing").replaceChildren(el("span", { textContent: doc.text }), ...(old ? [el("small", { className: "warn", textContent: "模型已更新，位置可能不準" })] : []),
-    el("div", {}, ...doc.marks.map((x, i) => el("button", { textContent: i + 1, title: `看標記 ${i + 1}`, onclick: () => lookAt(x.view) })), el("button", { textContent: "關閉", onclick: stopSeeing })));
+  $("#seeing").replaceChildren(el("span", { textContent: doc.text }), ...(old ? [el("small", { className: "warn", textContent: t("模型已更新，位置可能不準") })] : []),
+    el("div", {}, ...doc.marks.map((x, i) => el("button", { textContent: i + 1, title: t("看標記 {n}", { n: i + 1 }), onclick: () => lookAt(x.view) })), el("button", { textContent: t("關閉"), onclick: stopSeeing })));
   $("#seeing").hidden = false;
   lookAt(doc.marks[0].view);
 }
@@ -1143,7 +1138,8 @@ async function loadModels() {
   if (!r.ok) throw new Error(r.status);
   const text = await r.text();
   if (text === lastModels) return false;
-  const { models: found, layouts } = JSON.parse(text);
+  const { models: found, layouts, english } = JSON.parse(text);
+  learn(english);
   // An assembly is a list of places for models we already have.
   const assemblies = layouts.map((a) => {
     const parts = [], missing = [];
@@ -1152,7 +1148,7 @@ async function loadModels() {
       const model = mine.find((m) => m.source === "專案") || mine[0];
       if (model) parts.push({ model, places }); else missing.push(stem);
     }
-    return { ...a, parts, missing, label: "組裝圖", kind: "main", v: JSON.stringify(parts.map((p) => [p.model.v, p.places])), mtime: Math.max(...parts.map((p) => p.model.mtime)) };
+    return { ...a, parts, missing, label: t("組裝圖"), kind: "main", v: JSON.stringify(parts.map((p) => [p.model.v, p.places])), mtime: Math.max(...parts.map((p) => p.model.mtime)) };
   }).filter((a) => a.parts.length);
   models = [...assemblies, ...found];
   lastModels = text;
@@ -1167,9 +1163,9 @@ function refresh() {
     render();
     list.scrollTop = top;
     const now = models.find((m) => m.id === current), was = openModel;
-    const say = (text, m) => { notice.replaceChildren(text, ...(m ? [el("button", { textContent: "載入", onclick: () => open(models.find((x) => x.id === m.id) || m) })] : [])); notice.hidden = false; };
-    if (!now) { if (was) say("這個模型的檔案已移除或搬走"); }
-    else if (was && now.v !== was.v) say("這個模型有新版", now);
+    const say = (text, m) => { notice.replaceChildren(text, ...(m ? [el("button", { textContent: t("載入"), onclick: () => open(models.find((x) => x.id === m.id) || m) })] : [])); notice.hidden = false; };
+    if (!now) { if (was) say(t("這個模型的檔案已移除或搬走")); }
+    else if (was && now.v !== was.v) say(t("這個模型有新版"), now);
     else if (was && shown && !now.parts && JSON.stringify(now) !== JSON.stringify(was)) {
       openModel = now;
       if (![...info.querySelectorAll(".compare")].some((x) => x.childNodes.length)) showInfo(now); // not while comparing versions
@@ -1181,18 +1177,22 @@ function refresh() {
 const refreshBtn = $("#refresh");
 refreshBtn.onclick = async () => {
   refreshBtn.disabled = true;
-  refreshBtn.textContent = "更新中…";
-  let done = "已更新";
+  refreshBtn.textContent = t("更新中…");
+  let done = t("已更新");
   try {
     await Promise.all([refresh(), loadTasks(!typing())]);
     // Pressing the button asks for the latest, so the model on screen may change too.
     const now = models.find((m) => m.id === current);
     if (now && now.v !== openModel?.v) open(now);
-  } catch { done = "更新失敗"; }
+  } catch { done = t("更新失敗"); }
   refreshBtn.textContent = done;
-  refreshBtn.title = done === "已更新" ? "快速鍵 R" : "連線失敗，登入可能已過期，請重新載入頁面";
-  setTimeout(() => { refreshBtn.disabled = false; refreshBtn.textContent = "更新"; }, 1500);
+  refreshBtn.title = done === t("已更新") ? t("快速鍵 {key}", { key: "R" }) : t("連線失敗，登入可能已過期，請重新載入頁面");
+  setTimeout(() => { refreshBtn.disabled = false; refreshBtn.textContent = t("更新"); }, 1500);
 };
+
+const unsaved = () => [...drafts.values()].some((x) => x.trim()) || [...markDrafts.values()].some((d) => d.marks.length || d.text.trim());
+$("#settingsbtn").onclick = () => openSettings(unsaved);
+reopenSettings(unsaved);
 
 // Keys, for a computer. They stay out of the way while typing.
 function step(by) {
@@ -1204,7 +1204,7 @@ const press = (id) => () => { const b = $(id); if (!b.hidden) b.click(); };
 const KEYS = { ArrowDown: () => step(1), ArrowUp: () => step(-1), "/": () => q.focus(), 0: resetView, m: press("#measure"), n: press("#mark"), s: press("#section"), a: press("#apart"), r: press("#refresh"),
   ...Object.fromEntries(["iso", "top", "bottom", "front", "side"].map((v, i) => [i + 1, () => { if (shown) view(v); }])) };
 addEventListener("keydown", (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey || printsBox.open) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || $("dialog[open]")) return;
   if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { if (e.key === "Escape" && e.target === q) { q.value = ""; render(); q.blur(); } return; }
   const act = KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key];
   if (act) { e.preventDefault(); act(); }
@@ -1227,5 +1227,5 @@ try {
   ready = true;
   drawThumbs();
 } catch (e) {
-  list.textContent = "無法載入清單，請重新整理（登入可能已過期）";
+  list.textContent = t("無法載入清單，請重新整理（登入可能已過期）");
 }

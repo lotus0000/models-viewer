@@ -294,6 +294,45 @@ test("on a phone the details start closed and nothing sticks out", { skip }, asy
   assert.equal(await phone.evaluate(() => document.querySelector("#marker").offsetHeight < 125 && document.documentElement.scrollWidth <= innerWidth), true);
   await phone.close();
 });
+test("settings change the language and the unit, and can be reset", { skip }, async () => {
+  const p = await visit({ width: 1200, height: 800 }), words = (sel) => p.$eval(sel, (e) => e.textContent);
+  const pick = async (sel, value) => { await Promise.all([p.waitForNavigation({ waitUntil: "networkidle0" }), p.select(sel, value)]); await p.waitForSelector("#settings[open]"); };
+  const details = (re) => p.waitForFunction((r) => new RegExp(r).test(document.querySelector("#info").textContent), { timeout: 8000 }, re);
+  await p.evaluate(() => [...document.querySelectorAll("#list button")].find((b) => b.innerText.startsWith("block")).click());
+  await details("block.*長 2\\.00 × 寬 2\\.00 × 高 1\\.00 cm");
+  await p.click("#settingsbtn");
+  await pick("#set-unit", "mm");
+  await details("block.*長 20\\.0 × 寬 20\\.0 × 高 10\\.0 mm"); // the same model is open
+  assert.match(await p.evaluate(() => getComputedStyle(document.querySelector(".dims b"), "::after").content), /mm/);
+  await pick("#set-lang", "en");
+  await details("Length 20\\.0 × Width 20\\.0 × Height 10\\.0 mm");
+  assert.equal(await p.evaluate(() => document.documentElement.lang + document.title), "enMy 3D models");
+  assert.deepEqual([await words("#measure"), await words("#refresh"), await p.$eval("#q", (e) => e.placeholder), await p.$eval("#measure", (e) => e.title)], ["Measure", "Refresh", "Search", "Shortcut M"]);
+  assert.match(await words("#taskbtn"), /^Tasks \d+$/);
+  // "提示" is the test's own hint; everything else on the page is English.
+  await p.evaluate(() => { document.querySelector("#settings").close(); document.querySelector("#measure").click(); });
+  assert.deepEqual(await p.evaluate(() => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), found = []; while (w.nextNode()) if (/[\u4e00-\u9fff]/.test(w.currentNode.data) && !w.currentNode.parentElement.closest("#taskpanel,#settings,.tune label,style,script") && !/小恐龍/.test(w.currentNode.data)) found.push(w.currentNode.data); return found; }), []);
+  // A refused answer from the server is in English too.
+  await p.evaluate(() => { document.querySelector(".tune").open = true; const e = document.querySelectorAll(".tune input")[1]; e.value = 10; e.dispatchEvent(new Event("change")); });
+  await details("This size does not give a printable part: a wall is too thin");
+  // Marks not saved yet: starting again asks first, and "no" keeps everything.
+  await p.evaluate(() => document.querySelector("#mark").click());
+  await p.waitForFunction(() => !document.querySelector("#marker").hidden);
+  await p.type("#marktext", "x");
+  let asked = 0;
+  p.once("dialog", (d) => { asked++; d.dismiss(); });
+  await p.click("#settingsbtn");
+  await p.select("#set-unit", "m");
+  assert.deepEqual([asked, await p.$eval("#set-unit", (e) => e.value), await p.$eval("#marktext", (e) => e.value)], [1, "mm", "x"]);
+  p.once("dialog", (d) => d.accept());
+  await p.evaluate(() => { localStorage.setItem("tune:x", "{}"); localStorage.setItem("color", "#cf3f3a"); });
+  await Promise.all([p.waitForNavigation({ waitUntil: "networkidle0" }), p.click("#reset")]);
+  await details("長 2\\.00 × 寬 2\\.00 × 高 1\\.00 cm");
+  assert.deepEqual(await p.evaluate(() => [localStorage.getItem("color"), localStorage.getItem("tune:x"), Boolean(localStorage.getItem("seen"))]), [null, "{}", true]);
+  await Promise.all([p.waitForNavigation({ waitUntil: "networkidle0" }), p.click("#clear")]);
+  assert.equal(await p.evaluate(() => localStorage.getItem("tune:x")), null);
+  await p.close();
+});
 test("without a connection the button says so", { skip }, async () => {
   await s.stop();
   await page.click("#refresh");

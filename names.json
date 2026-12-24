@@ -1,9 +1,9 @@
 [
-  { "project": "gaming-drawer-organizer", "path": "^desk-cable-panel/", "title": "桌面擋線板", "items": [
+  { "project": "gaming-drawer-organizer", "path": "^desk-cable-panel/", "title": "桌面擋線板", "en": {"桌面擋線板": "Desk cable panel", "面板 左": "Panel, left", "面板 中": "Panel, centre", "面板 右": "Panel, right", "面板連接條": "Panel splice", "桌邊夾具": "Desk clamp", "夾具壓腳": "Clamp pressure pad", "夾具試印": "Clamp test"}, "items": [
     ["panel_left", "面板 左"], ["panel_center", "面板 中"], ["panel_right", "面板 右"],
     ["splice", "面板連接條"], ["bracket", "桌邊夾具"], ["pressure_pad", "夾具壓腳"],
     ["clamp_coupon", "夾具試印", "test"] ] },
-  { "project": "gaming-drawer-organizer", "path": "", "title": "手把抽屜收納", "items": [
+  { "project": "gaming-drawer-organizer", "path": "", "title": "手把抽屜收納", "en": {"手把抽屜收納": "Controller drawer", "DualSense 托架": "DualSense tray", "Switch Pro 托架": "Switch Pro tray", "Switch 2 Pro 托架": "Switch 2 Pro tray", "Xbox 托架": "Xbox tray", "Portal 托架 左": "Portal tray, left", "Portal 托架 右": "Portal tray, right", "托架連接鍵": "Tray connector key", "連接鍵試印 間隙 0.20": "Connector test, 0.20 gap", "連接鍵試印 間隙 0.30": "Connector test, 0.30 gap", "連接鍵試印 間隙 0.40": "Connector test, 0.40 gap", "接縫試印 間隙 0.30（印 2 件）": "Joint test, 0.30 gap (print 2)", "接縫試印 間隙 0.40（印 2 件）": "Joint test, 0.40 gap (print 2)", "接縫試印 間隙 0.50（印 2 件）": "Joint test, 0.50 gap (print 2)"}, "items": [
     ["dualsense_contour_168", "DualSense 托架"], ["switch_pro_contour_168", "Switch Pro 托架"],
     ["switch2_pro_contour_168", "Switch 2 Pro 托架"], ["xbox_contour_168", "Xbox 托架"],
     ["portal_contour_left", "Portal 托架 左"], ["portal_contour_right", "Portal 托架 右"],
@@ -12,7 +12,7 @@
     ["connector_test_040", "連接鍵試印 間隙 0.40", "test"],
     ["connector_test_half_030", "接縫試印 間隙 0.30（印 2 件）", "test"], ["connector_test_half_040", "接縫試印 間隙 0.40（印 2 件）", "test"],
     ["connector_test_half_050", "接縫試印 間隙 0.50（印 2 件）", "test"] ] },
-  { "project": "swatch-box", "path": "", "title": "Lumina 色卡盒", "items": [
+  { "project": "swatch-box", "path": "", "title": "Lumina 色卡盒", "en": {"Lumina 色卡盒": "Lumina swatch box", "盒身": "Box", "盒蓋": "Lid"}, "items": [
     ["swatch_box_body", "盒身"], ["swatch_box_lid", "盒蓋"] ] },
   { "project": "Lumina-Layers", "path": "", "title": "Lumina 色卡盒", "items": [
     ["swatch_box_body", "盒身"], ["swatch_box_lid", "盒蓋"] ] }

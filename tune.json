@@ -1,5 +1,6 @@
 [
   { "project": "gaming-drawer-organizer", "scad": "main.scad",
+    "en": {"連接鍵間隙": "Connector gap", "手把支撐高度": "Controller support height", "兩側加起來的總間隙。太緊就加大，太鬆就減小。相鄰的托架要用同一個數字。": "Total gap of both sides. Larger if too tight, smaller if too loose. Trays next to each other need the same number.", "從托架底面算起。量到的卡片疊高加 3 就是這個數字。": "Measured from the bottom of the tray. It is the height of the stack of cards you measured, plus 3.", "兩側加起來的總間隙。同一個數字印 2 件對拼。調整過的試印件側面沒有記號，印好請自己寫上數字。": "Total gap of both sides. Print 2 with the same number and join them. Adjusted test pieces have no mark on the side, so write the number on yourself.", "間隙做在托架的槽裡，連接鍵不用改。請打開托架或「接縫試印 間隙 0.40」來調整。": "The gap is in the tray's slot, so the key stays as it is. Open a tray or “Joint test, 0.40 gap” to adjust it."},
     "controls": {
       "clearance": { "label": "連接鍵間隙", "variable": "connector_clearance", "from": "config.scad", "min": 0.2, "max": 0.6, "step": 0.05,
         "hint": "兩側加起來的總間隙。太緊就加大，太鬆就減小。相鄰的托架要用同一個數字。" },

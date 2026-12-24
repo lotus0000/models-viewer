@@ -9,9 +9,10 @@ A self-hosted web viewer for 3D printing models. Browse the STL files in your ow
 - View models: rotate, measure, cut sections, see assemblies, compare versions.
 - Mark points or draw lines on a model and save them as a task, so AI agents know what to change.
 - Get ready to print: see slicing info, download files, adjust dimensions on the page, record print results.
+- Use it in Traditional Chinese or English, with sizes in mm, cm or m.
 - Model files are read-only. The page never changes your projects.
 
-This is a personal tool, developed and run on macOS. **The page itself is in Traditional Chinese only.** The repo holds only the program: no models, print files or task data. `names.json`, `tune.json` and `layouts/` are set up for the author's own projects. Use them as examples and replace them with yours.
+This is a personal tool, developed and run on macOS. The page starts in Traditional Chinese; the settings button beside the search box changes it to English. The repo holds only the program: no models, print files or task data. `names.json`, `tune.json` and `layouts/` are set up for the author's own projects. Use them as examples and replace them with yours.
 
 > **Note: the program has no login.** It only listens on `127.0.0.1`. To reach it from elsewhere, put it behind a reverse proxy that checks logins (such as Cloudflare Access). Do not expose it directly.
 
@@ -19,7 +20,7 @@ This is a personal tool, developed and run on macOS. **The page itself is in Tra
 
 - `server.mjs`: the Node server, local only. It scans the folders listed in `config.json`.
 - `public/`: the page. Rotation, sizes, colours, collapsible folders, task panel, print info and downloads.
-- `names.json`: display names and folders for file names, plus `test` (test prints) or `old` (old versions).
+- `names.json`: display names and folders for file names, English names (`en`), plus `test` (test prints) or `old` (old versions).
 - `slice.py`: slices with Bambu Studio's official profiles; see `--help`. The default printer is the P3C; change it with `--printer`. If the app is not in `/Applications`, set `bambuStudio` in `config.json`.
 - `model-tasks.py`: the command AI agents use to write tasks; see `--help`. Data goes in `tasks.jsonl`, which is not in git.
 
@@ -61,6 +62,14 @@ npm start                            # port 8795 by default; change it with MODE
 - AI agents read the positions and picture paths with `model-tasks show <number>`. On the page, 「在模型上看」 (show on the model) in a task returns to the angle, section and exploded state it was marked in. If the model has changed since, the page warns that positions may be off.
 - Unsaved marks survive switching models, but not reloading the page. You cannot mark a version comparison; the page returns to the current model first.
 - Data is in `marks/` (not in git). `MODELS_MARKS` changes the location, for tests.
+
+## Settings
+
+- The settings button beside the search box changes the language and the unit of length, for this browser only. The page reloads after a change, and asks first if marks or text are not saved.
+- "Restore defaults" clears the language, unit, colour and open menus. "Clear cache" clears thumbnails and the sizes you tried. Neither touches data on the server.
+- Layer height and "Adjust size" always use mm, and volume uses cm³.
+- The code contains the Chinese text, wrapped in `t("…")`, and the English is in `public/en.js`. A missing translation fails the tests.
+- Tasks, notes and print steps are written by people and are not translated.
 
 ## Adjusting dimensions
 
@@ -105,7 +114,7 @@ Restart after changing `server.mjs`, `mesh.mjs`, `layouts.mjs` or `tune.mjs`. Ch
 
 ## Measuring, sections and version comparison
 
-- Sizes on the page are in cm (the model files are in mm; layer height is in mm, as in slicers).
+- Sizes on the page are in cm unless changed in the settings (the model files are in mm).
 - Measuring: click two points for the distance. Points snap to nearby corners and section edges. The first point shows the thickness there.
 - Sections: the cut is filled by drawing the inner side of the shell, so models must be watertight.
 - Versions: the server checks the STL files every 5 minutes and whenever the list loads. If the content changed, it saves a compressed copy in `versions/` (not in git). Versions marked 「從 git 重做」 (rebuilt from git) were exported again from an old commit and are not the original files. `MODELS_VERSIONS` changes the location, for tests.

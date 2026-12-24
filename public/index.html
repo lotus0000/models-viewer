@@ -2,6 +2,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>我的 3D 模型</title>
 <link rel="icon" href="data:,">
 <link rel="modulepreload" href="/three.js">
+<link rel="modulepreload" href="/base.js">
+<link rel="modulepreload" href="/settings.js">
 <link rel="modulepreload" href="/app.js">
 <link rel="preload" as="fetch" href="/api/models" crossorigin>
 <link rel="preload" as="fetch" href="/api/tasks" crossorigin>
@@ -21,18 +23,18 @@ summary::before{content:"";width:6px;height:6px;margin:0 3px;border:solid var(--
 details[open]>summary::before{transform:rotate(45deg)}
 
 /* one look for every ordinary button and field */
-#refresh,#info button,#info a,#info select,#taskbtn,#taskhead button,#taskpanel form button,#prints button,#notice button,#cut button,#views button,#marker button,#seeing button,.marked button{padding:7px 12px;background:var(--raise);border:1px solid var(--edge);border-radius:var(--r);text-decoration:none;color:inherit;font-size:13px;line-height:1.4}
-#refresh:hover,#info button:hover,#info a:hover,#taskbtn:hover,#taskhead button:hover,#prints button:hover,#cut button:hover,#views button:hover,#marker button:hover,#seeing button:hover,.marked button:hover{border-color:var(--muted)}
-#info a.main,#taskpanel form button,#prints form button,#marksave{background:var(--fill);border-color:#3b79b3;color:#fff}
+#refresh,#settingsbtn,#info button,#info a,#info select,#taskbtn,#taskhead button,#taskpanel form button,dialog button,#notice button,#cut button,#views button,#marker button,#seeing button,.marked button{padding:7px 12px;background:var(--raise);border:1px solid var(--edge);border-radius:var(--r);text-decoration:none;color:inherit;font-size:13px;line-height:1.4}
+#refresh:hover,#settingsbtn:hover,#info button:hover,#info a:hover,#taskbtn:hover,#taskhead button:hover,dialog button:hover,#cut button:hover,#views button:hover,#marker button:hover,#seeing button:hover,.marked button:hover{border-color:var(--muted)}
+#info a.main,#taskpanel form button,dialog form button,#marksave{background:var(--fill);border-color:#3b79b3;color:#fff}
 button:disabled{opacity:.6}
-#q,#taskpanel :is(textarea,input,select),#prints :is(textarea,input,select){width:100%;padding:8px 10px;background:var(--bg);border:1px solid var(--edge);border-radius:var(--r)}
+#q,#taskpanel :is(textarea,input,select),dialog :is(textarea,input,select){width:100%;padding:8px 10px;background:var(--bg);border:1px solid var(--edge);border-radius:var(--r)}
 input[type=range]{width:100%;padding:0;accent-color:var(--accent)}
 
 /* left: list */
 aside{display:flex;flex-direction:column;min-height:0;background:var(--panel);border-right:1px solid var(--line)}
 aside header{padding:16px 14px 12px;display:flex;flex-wrap:wrap;gap:10px 8px}
 h1{font-size:16px;font-weight:600;margin:0;flex-basis:100%}
-#q{flex:1;min-width:0}#refresh{flex:none;min-width:60px}
+#q{flex:1;min-width:0}#refresh{flex:none;min-width:60px}#settingsbtn{flex:none;display:grid;place-items:center;padding:7px 9px}
 #list{overflow:auto;flex:1;padding:0 8px 16px}
 #list summary,#taskpanel summary{padding:8px 6px;font-weight:600}
 #list summary:hover,#taskpanel summary:hover{background:var(--raise)}
@@ -68,7 +70,7 @@ canvas{display:block;touch-action:none}:is(.measuring,.marking) canvas{cursor:cr
 .body small,.body>p{display:block;margin:0}
 .dims{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .dims span{padding:7px 10px;background:var(--bg);border-radius:var(--r);font-size:12.5px;color:var(--muted)}
-.dims b{display:block;font-size:17px;font-weight:600;color:var(--text);font-variant-numeric:tabular-nums}.dims b::after{content:" cm";font-size:12px;font-weight:400;color:var(--muted)}
+.dims b{display:block;font-size:17px;font-weight:600;color:var(--text);font-variant-numeric:tabular-nums}.dims b::after{content:" " attr(data-unit);font-size:12px;font-weight:400;color:var(--muted)}
 .facts{display:grid;gap:3px}.facts small:first-child{font-size:14px;color:var(--text)}
 .inks{display:flex;gap:6px}.inks i{width:20px;height:20px;border-radius:50%;border:1px solid #8a949f}
 .acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}.acts>:is(a,button){text-align:center}.acts>:only-child,.acts>.main,.acts>small,.acts>.main:first-child~button:nth-child(even),.acts:not(:has(.main))>button:nth-child(odd){grid-column:1/-1}
@@ -119,12 +121,15 @@ body.details #info{position:static;width:auto;max-width:none;max-height:none;pad
 #taskpanel p{margin:0 8px 12px 24px;overflow-wrap:anywhere;white-space:pre-wrap}#taskpanel p small{display:block}
 
 /* print records */
-#prints{width:min(520px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:0 18px 18px;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:var(--card);box-shadow:var(--shadow)}#prints::backdrop{background:#000a}
-#prints header{position:sticky;top:0;display:flex;align-items:center;gap:10px;padding:16px 0 12px;background:var(--panel)}#prints header strong{flex:1;font-size:16px}
-#prints form{display:grid;gap:10px;padding-bottom:16px;border-bottom:1px solid var(--line)}#prints textarea{min-height:64px;resize:vertical}
-#prints output{color:#ffb4a8}#prints output:empty{display:none}
-#prints article{padding:12px 0;border-bottom:1px solid var(--line)}#prints article>div{display:flex;align-items:center;gap:10px}#prints article small{flex:1}#prints article button{padding:3px 10px}#prints article strong{color:var(--warn)}#prints .good strong{color:#8fd0a4}
-#prints p{margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere}#prints img{width:110px;height:110px;margin:6px 8px 0 0;object-fit:cover;border-radius:var(--r)}
+dialog{width:min(520px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:0 18px 18px;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:var(--card);box-shadow:var(--shadow)}dialog::backdrop{background:#000a}
+dialog header{position:sticky;top:0;display:flex;align-items:center;gap:10px;padding:16px 0 12px;background:var(--panel)}dialog header strong{flex:1;font-size:16px}
+dialog form{display:grid;gap:10px;padding-bottom:16px;border-bottom:1px solid var(--line)}dialog textarea{min-height:64px;resize:vertical}
+dialog output{color:#ffb4a8}dialog output:empty{display:none}
+dialog article{padding:12px 0;border-bottom:1px solid var(--line)}dialog article>div{display:flex;align-items:center;gap:10px}dialog article small{flex:1}dialog article button{padding:3px 10px}dialog article strong{color:var(--warn)}dialog .good strong{color:#8fd0a4}
+dialog p{margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere}dialog img{width:110px;height:110px;margin:6px 8px 0 0;object-fit:cover;border-radius:var(--r)}
+
+#settings{width:min(420px,calc(100vw - 24px))}#settings[open]{display:grid;gap:12px}#settings h2{margin:6px 0 0;padding-top:14px;border-top:1px solid var(--line);font-size:14px;font-weight:600}
+#settings label,#settings div{display:flex;align-items:center;justify-content:space-between;gap:14px}#settings select{width:170px}#settings div button{flex:none}
 
 @media(max-width:700px){
 body{grid-template-columns:minmax(0,1fr);grid-template-rows:62dvh 38dvh}main{order:-1}
@@ -136,9 +141,9 @@ aside{border:0;border-top:1px solid var(--line)}h1{display:none}aside header{pad
 #bar{overflow-x:auto;scrollbar-width:none}#bar button{flex:none;padding:8px 10px;font-size:13px}
 #marker,#seeing{width:100%;gap:6px;padding:8px}#marker textarea{height:42px}#marker button{padding:7px 10px}#cut{gap:6px;padding:6px}#cut button,#views button{flex:none;padding:7px 9px}#cut input{flex:1;width:auto}#cut output{min-width:58px;font-size:13px}
 #colors{gap:8px;padding:8px 10px}#colors button,#colors label{width:24px;height:24px}
-#q,#taskpanel :is(textarea,input,select),#prints :is(textarea,input,select),#marker textarea{font-size:16px}}
+#q,#taskpanel :is(textarea,input,select),dialog :is(textarea,input,select),#marker textarea{font-size:16px}}
 </style>
-<aside><header><h1>我的 3D 模型</h1><input id="q" type="search" placeholder="搜尋模型或專案" aria-label="搜尋模型或專案"><button id="refresh" title="快速鍵 R">更新</button></header><div id="list">載入中…</div></aside>
+<aside><header><h1>我的 3D 模型</h1><input id="q" type="search" placeholder="搜尋模型或專案" aria-label="搜尋模型或專案"><button id="refresh" title="快速鍵 R">更新</button><button id="settingsbtn" title="設定" aria-label="設定"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 5h8M15 5h2M3 10h2M9 10h8M3 15h6M13 15h4"/><circle cx="13" cy="5" r="2"/><circle cx="7" cy="10" r="2"/><circle cx="11" cy="15" r="2"/></svg></button></header><div id="list">載入中…</div></aside>
 <main><section id="tasks"><button id="taskbtn" aria-expanded="false" aria-controls="taskpanel">任務</button><div id="taskpanel" hidden></div></section><div id="dock"><div id="notice" role="status" hidden></div><div id="readout" role="status" hidden></div>
 <div id="cut" role="group" aria-label="剖面位置" hidden><button data-axis="0">左右</button><button data-axis="1">前後</button><button data-axis="2">上下</button><input id="cutat" type="range" min="0" max="1000" value="500" aria-label="剖面位置"><output id="cutpos"></output><button id="cutflip">換邊</button></div>
 <div id="colors" role="group" aria-label="模型顏色" hidden></div>
@@ -146,5 +151,5 @@ aside{border:0;border-top:1px solid var(--line)}h1{display:none}aside header{pad
 <div id="seeing" role="group" aria-label="任務的標記" hidden></div>
 <form id="marker" aria-label="標記" hidden><div><button type="button" id="markpoint">點位置</button><button type="button" id="markline">畫線</button><small id="markhint" role="status"></small><button type="button" id="markundo">復原</button></div>
 <div><textarea id="marktext" rows="2" required maxlength="4000" aria-label="要 AI 做什麼" placeholder="要 AI 做什麼？例如：1 太薄，2 加圓角"></textarea><button id="marksave">存成任務</button></div><output></output></form>
-<div id="bar"><button id="viewbtn" aria-expanded="false" aria-controls="views">視角</button><button id="measure" title="快速鍵 M" aria-pressed="false">量尺寸</button><button id="mark" title="快速鍵 N" aria-pressed="false">標記</button><button id="section" title="快速鍵 S" aria-pressed="false" aria-controls="cut">剖面</button><button id="apart" title="快速鍵 A" aria-pressed="false" hidden>拆開</button><button id="colorbtn" aria-expanded="false" aria-controls="colors"><i></i>顏色</button></div></div></main><div id="info" role="status"></div><dialog id="prints" aria-label="列印紀錄"></dialog>
+<div id="bar"><button id="viewbtn" aria-expanded="false" aria-controls="views">視角</button><button id="measure" title="快速鍵 M" aria-pressed="false">量尺寸</button><button id="mark" title="快速鍵 N" aria-pressed="false">標記</button><button id="section" title="快速鍵 S" aria-pressed="false" aria-controls="cut">剖面</button><button id="apart" title="快速鍵 A" aria-pressed="false" hidden>拆開</button><button id="colorbtn" aria-expanded="false" aria-controls="colors"><i></i>顏色</button></div></div></main><div id="info" role="status"></div><dialog id="prints" aria-label="列印紀錄"></dialog><dialog id="settings" aria-label="設定"></dialog>
 <script type="module" src="/app.js"></script></html>

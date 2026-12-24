@@ -381,8 +381,10 @@ async function sendCached(req, res, type, key, version, load, quality = 5) {
   res.writeHead(200, { "content-type": type, "content-length": body.length, ...(how && { "content-encoding": how }) });
   res.end(req.method === "HEAD" ? undefined : body);
 }
+// English names of models and sliders, from "en" in names.json and tune.json.
+const english = async () => Object.assign({}, ...(await Promise.all([NAMES, TUNE].map(async (f) => JSON.parse(await readFile(f, "utf8"))))).flat().map((x) => x.en));
 // Page files refer to each other by content (?v=...), so browsers keep them until they really change.
-const ASSETS = { "three.js": [], "compare.js": [], "app.js": ["three.js", "compare.js"], "index.html": ["three.js", "app.js"] };
+const ASSETS = { "three.js": [], "compare.js": [], "en.js": [], "base.js": ["en.js"], "settings.js": ["base.js"], "app.js": ["three.js", "compare.js", "base.js", "settings.js"], "index.html": ["three.js", "base.js", "settings.js", "app.js"] };
 let assets = null;
 async function asset(name) {
   const files = Object.keys(ASSETS), tag = (await Promise.all(files.map((f) => stat(path.join(PUBLIC, f))))).map((s) => `${s.size}:${s.mtimeMs}`).join();
@@ -533,7 +535,7 @@ http.createServer(async (req, res) => {
     if (url.pathname === "/api/models") {
       await scan();
       const list = [...index.values(), ...pictures.values()].map((hit) => { const { hash, key, ...m } = hit.info; return { ...m, v: versionOf(hit), log: logOf(hit) }; }).sort((a, b) => a.order - b.order || b.mtime - a.mtime);
-      const body = JSON.stringify({ models: list, layouts: [...layouts.values()].map(({ tag, failed, ...x }) => x) });
+      const body = JSON.stringify({ models: list, layouts: [...layouts.values()].map(({ tag, failed, ...x }) => x), english: await english() });
       return await sendCached(req, res, "application/json", "models", body, async () => body);
     }
     const photo = url.pathname.match(/^\/api\/photo\/([0-9a-f]{32}\.jpg)$/)?.[1], marked = url.pathname.match(/^\/api\/marks\/([0-9a-f]{16}(?:-\d{1,2}\.jpg|\.json))$/)?.[1];
