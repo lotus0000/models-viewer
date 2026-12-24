@@ -463,6 +463,10 @@ async function open(m) {
   mark();
   info.textContent = `載入 ${m.label}…`;
   apartBtn.hidden = true;
+  // A picture alone has no real size, so there is nothing to measure or cut.
+  const flat = m.picture === "png";
+  $("#measure").hidden = $("#section").hidden = flat;
+  if (flat) { setMeasuring(false); cut.on = false; }
   apartBtn.setAttribute("aria-pressed", false);
   put(null);
   try {
