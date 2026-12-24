@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shared task list for 3D model work. Shown top right on https://models.noidea.work
+"""Shared task list for 3D model work. Shown top right on the page.
 
   model-tasks list [--all]                      open tasks (--all: finished ones too)
   model-tasks show 3

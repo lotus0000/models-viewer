@@ -1,14 +1,26 @@
 # models-viewer
 
-models.noidea.work 的原始碼：STL 檢視網頁，附主人與 AI 共用的任務清單。
+自架的 3D 列印模型檢視網頁：在瀏覽器看自己專案裡的 STL，並附一份人與 AI 共用的任務清單。
 
-- `server.mjs`：只聽本機的 Node 伺服器，掃描 `config.json` 裡的資料夾。登入由前面的 Cloudflare Access 負責，不要直接對外開放。
+- 看模型：旋轉、量尺寸、剖面、組裝圖、版本比較。
+- 準備列印：顯示切片資訊、下載檔案、線上調整尺寸、記錄列印結果。
+- 模型檔案一律唯讀，網頁不會改到專案。
+
+這是為個人使用寫的工具，在 macOS 上開發和執行。repo 只有程式，不含模型、列印檔和任務資料。`names.json`、`tune.json`、`layouts/` 是作者自己專案的設定，可當範例，請換成你的。
+
+> **注意：程式沒有登入功能。** 它只聽 `127.0.0.1`。要從外面連線，請放在有登入驗證的反向代理後面（例如 Cloudflare Access），不要直接對外開放。
+
+## 檔案
+
+- `server.mjs`：只聽本機的 Node 伺服器，掃描 `config.json` 裡的資料夾。
 - `public/`：網頁。旋轉、尺寸、顏色、可收合資料夾、任務面板、列印資訊與下載。
 - `names.json`：檔名對應的中文名稱、資料夾，以及 `test`（試印件）或 `old`（舊版）。
-- `slice.py`：用 Bambu Studio 的官方設定切片，用法看 `--help`。App 位置由 `config.json` 的 `bambuStudio` 指定。
+- `slice.py`：用 Bambu Studio 的官方設定切片，用法看 `--help`。預設印表機是 P3C，可用 `--printer` 更改。App 不在 `/Applications` 時，用 `config.json` 的 `bambuStudio` 指定。
 - `model-tasks.py`：AI 寫入任務用的指令，用法看 `--help`。資料在 `tasks.jsonl`，不進 git。
 
 ## 安裝
+
+需要 Node.js 22 以上和 Python 3.9 以上。組裝圖和調整尺寸需要 OpenSCAD，切片需要 Bambu Studio。
 
 ```sh
 npm install
@@ -16,10 +28,12 @@ cp config.example.json config.json   # 填入模型資料夾和網域
 npm start                            # 預設 port 8795，可用 MODELS_PORT 更改
 ```
 
+`config.json` 有你的本機路徑和網域，已列在 `.gitignore`，不要提交。`tasks.jsonl`、`versions/`、`printlog/` 也一樣。
+
 ## 寫入與下載
 
-- 模型檔案一律唯讀。網頁只能新增任務、留言和改狀態，記為「主人」，並透過 `model-tasks.py` 寫入，和 AI 共用同一個檔案鎖。
-- 寫入只接受本站 `Origin` 的 JSON 請求。登入驗證靠 Cloudflare Access。
+- 模型檔案一律唯讀。網頁只能新增任務、留言和改狀態，記為「主人」（網站的使用者），並透過 `model-tasks.py` 寫入，和 AI 共用同一個檔案鎖。
+- 寫入只接受本站 `Origin` 的 JSON 請求。這不能代替登入驗證。
 - 列印資訊讀自同專案的 `<STL 檔名>_*.gcode.3mf`；切片檔比 STL 舊時會提醒重新切片。同一個模型可以有多個切片檔（例如 1 件和 16 件）。
 - 模型在伺服器先轉成小檔（`mesh.mjs`，約為原本傳輸量的三分之一），以內容命名存在 `versions/mesh/`，瀏覽器永久保留。`three.js`、`app.js` 的網址帶內容碼，改了才會重抓。文字以 brotli 或 gzip 傳送，沒變就不重傳。
 - `public/three.js` 是打包好的 three.js，只含頁面用到的部分。要多用一個 three 功能時，加到 `three-entry.js` 再執行 `npm run build`。
@@ -57,7 +71,9 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 - 點資料夾：顯示整個資料夾的任務。
 - 「看全部」：顯示所有任務。
 
-正式環境由 LaunchAgent `com.lotus.models-viewer` 執行。改 `server.mjs` 後（或 `mesh.mjs`、`layouts.mjs`、`tune.mjs`）要重新啟動；改 `public/` 或 `layouts/` 不用。`package.json` 的 `start` 帶有省記憶體的參數，LaunchAgent 用同一組。
+## 更新程式
+
+改 `server.mjs`、`mesh.mjs`、`layouts.mjs` 或 `tune.mjs` 後要重新啟動；改 `public/` 或 `layouts/` 不用。`package.json` 的 `start` 帶有省記憶體的參數，用 launchd 等背景服務執行時請用同一組。
 
 ## Lumina 疊色
 

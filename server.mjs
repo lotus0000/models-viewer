@@ -1,4 +1,4 @@
-// STL viewer with a shared task list, for https://models.noidea.work (behind Cloudflare Access).
+// STL viewer with a shared task list. It has no login of its own: keep it behind one.
 // Run by launchd through node@22, which has macOS permission for the external SSD.
 import http from "node:http";
 import { execFile } from "node:child_process";
