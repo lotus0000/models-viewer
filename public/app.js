@@ -149,9 +149,57 @@ function solid(geometry, userData) {
   x.userData = userData;
   return x.add(inside);
 }
+// Lumina's colour preview (GLB: metres, Y up) as parts in mm, Z up. Only what Lumina writes is supported.
+async function loadPicture(m) {
+  const r = await fetch(`/api/picture/${m.id}.${m.picture}`);
+  if (!r.ok) throw new Error(r.status === 404 ? "檔案已不存在，請重新整理" : "伺服器錯誤 " + r.status);
+  const texture = async (blob) => {
+    const t = new THREE.Texture(await createImageBitmap(blob));
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.flipY = false;
+    t.anisotropy = 8;
+    t.needsUpdate = true;
+    return t;
+  };
+  if (m.picture === "png") { // no 3D preview: show the picture as a flat card
+    const map = await texture(await r.blob()), w = m.size?.width || 60, g = new THREE.PlaneGeometry(w, (w * map.image.height) / map.image.width);
+    const uv = g.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i));
+    return [{ geometry: g.toNonIndexed(), map }];
+  }
+  const buffer = await r.arrayBuffer(), view = new DataView(buffer);
+  if (view.getUint32(0, true) !== 0x46546c67) throw new Error("預覽檔格式不對");
+  const jsonSize = view.getUint32(12, true), doc = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 20, jsonSize)));
+  const bytes = (v) => new Uint8Array(buffer, 28 + jsonSize + (v.byteOffset || 0), v.byteLength);
+  const read = (i) => {
+    const a = doc.accessors[i], b = bytes(doc.bufferViews[a.bufferView]), n = a.count * { SCALAR: 1, VEC2: 2, VEC3: 3 }[a.type];
+    return new { 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array }[a.componentType](b.slice(a.byteOffset || 0).buffer, 0, n);
+  };
+  return Promise.all(doc.meshes[0].primitives.map(async (p) => {
+    const g = new THREE.BufferGeometry(), pbr = doc.materials[p.material].pbrMetallicRoughness;
+    const turned = (i, scale) => { const s = read(i), o = new Float32Array(s.length); for (let k = 0; k < s.length; k += 3) { o[k] = s[k] * scale; o[k + 1] = -s[k + 2] * scale; o[k + 2] = s[k + 1] * scale; } return new THREE.BufferAttribute(o, 3); };
+    g.setAttribute("position", turned(p.attributes.POSITION, 1000));
+    g.setAttribute("normal", turned(p.attributes.NORMAL, 1));
+    if (p.attributes.TEXCOORD_0 !== undefined) g.setAttribute("uv", new THREE.BufferAttribute(read(p.attributes.TEXCOORD_0), 2));
+    g.setIndex(new THREE.BufferAttribute(read(p.indices), 1));
+    const image = pbr.baseColorTexture && doc.images[doc.textures[pbr.baseColorTexture.index].source];
+    return { geometry: g.toNonIndexed(), map: image && await texture(new Blob([bytes(doc.bufferViews[image.bufferView])], { type: image.mimeType })),
+      color: pbr.baseColorFactor && "#" + new THREE.Color(...pbr.baseColorFactor.slice(0, 3)).getHexString() };
+  }));
+}
 // One group for a single model or a whole assembly.
 const ALONE = [{ at: [0, 0, 0], rot: [0, 0, 0], apart: [0, 0, 0] }];
 async function build(m) {
+  if (m.picture) {
+    const group = new THREE.Group();
+    for (const { geometry, map, color: own } of await loadPicture(m)) {
+      const x = solid(geometry, { kind: 0, place: ALONE[0], model: m, fixed: own || "#ffffff" });
+      if (map) x.material.map = map;
+      group.add(x);
+    }
+    arrange(group, false);
+    return group;
+  }
   const parts = m.parts || [{ model: m, places: ALONE }];
   const geos = await Promise.all(parts.map((p) => loadGeometry(p.model)));
   const group = new THREE.Group();
@@ -178,7 +226,7 @@ function arrange(group, apart) {
   return size;
 }
 function dispose(group) {
-  group.traverse((x) => { x.geometry?.dispose(); x.material?.dispose(); });
+  group.traverse((x) => { x.geometry?.dispose(); x.material?.map?.dispose(); x.material?.dispose(); });
 }
 
 const apartBtn = $("#apart");
@@ -426,14 +474,21 @@ async function open(m) {
     apartBtn.hidden = !m.parts;
     const box = el("details", { open: (store.get("infoOpen") ?? (innerWidth > 700 ? "1" : "0")) === "1" },
       el("summary", {}, el("strong", {}, `${m.title}｜${m.label}${m.kind === "main" ? "" : "｜" + KINDS[m.kind]}`, el("i"))),
-      el("small", { textContent: `長 ${cm(s.x, 2)} × 寬 ${cm(s.y, 2)} × 高 ${cm(s.z, 2)} cm` }),
-      ...(m.parts ? partInfo(m) : [el("small", { className: "path", textContent: `${m.source} · ${m.file}` }), ...printInfo(m), ...versionInfo(m)]));
+      el("small", { hidden: m.picture === "png", textContent: `長 ${cm(s.x, 2)} × 寬 ${cm(s.y, 2)} × 高 ${cm(s.z, 2)} cm` }),
+      ...(m.parts ? partInfo(m) : [el("small", { className: "path", textContent: `${m.source} · ${m.file}` }), ...(m.picture ? pictureInfo(m) : [...printInfo(m), ...versionInfo(m)])]));
     box.ontoggle = () => store.set("infoOpen", box.open ? "1" : "0");
     info.replaceChildren(box);
-    view("iso");
+    view(m.picture ? "top" : "iso");
   } catch (e) {
     if (mine === token) info.textContent = `打不開 ${m.label}：${e.message}`;
   }
+}
+function pictureInfo(m) {
+  const colors = el("div", { className: "inks" }, ...m.colors.map((c) => { const i = el("i", { title: c }); i.style.background = c; return i; }));
+  const facts = [m.colors.length && `${m.colors.length} 種耗材`, m.layer && `層高 ${[m.layer].flat().join("／")} mm`, m.swaps && `換色 ${m.swaps} 次`].filter(Boolean);
+  return [el("small", { textContent: facts.join(" · ") }), colors,
+    ...(m.picture === "png" ? [el("small", { textContent: "這件作品沒有 3D 預覽，只顯示圖片" })] : []),
+    ...(m.print ? [el("a", { href: `/api/picture/${m.id}.print`, textContent: "下載列印檔", download: "" })] : [])];
 }
 function partInfo(m) {
   const buttons = m.parts.map((p) => {
@@ -464,10 +519,11 @@ const watcher = new IntersectionObserver((entries) => {
   drawThumbs();
 });
 function setThumb(tile, url) {
+  if (tile.parentElement.classList.contains("own")) { tile.style.backgroundImage = `url(${url})`; return; }
   tile.style.backgroundImage = tile.style.maskImage = `url(${url})`;
 }
 function thumb(m) {
-  const tile = el("i"), box = el("span", { className: "thumb" }, tile);
+  const tile = el("i"), box = el("span", { className: m.picture ? "thumb own" : "thumb" }, tile);
   const [version, url] = (store.get(thumbKey(m)) || "").split("|");
   if (url && version === String(m.mtime)) setThumb(tile, url); else watcher.observe(box);
   return box;
@@ -493,7 +549,7 @@ async function drawThumbs() {
       const { r, cam, set } = studio;
       tint(group, "#ffffff");
       set.add(group);
-      cam.position.set(...VIEWS.iso).setLength((group.userData.radius / Math.sin(Math.PI / 12)) * 0.95);
+      cam.position.set(...(m.picture ? VIEWS.top : VIEWS.iso)).setLength((group.userData.radius / Math.sin(Math.PI / 12)) * 0.95);
       cam.lookAt(0, 0, 0);
       r.render(set, cam);
       const url = r.domElement.toDataURL("image/webp", 0.85);

@@ -13,5 +13,10 @@
   ],
   "hosts": [
     "models.example.com"
-  ]
+  ],
+  "lumina": {
+    "library": "/path/to/Lumina Studio/library/v1",
+    "cache": "/path/to/Caches/Lumina Studio",
+    "output": "/path/to/Lumina-Layers/output/models"
+  }
 }

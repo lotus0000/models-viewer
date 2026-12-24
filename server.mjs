@@ -4,7 +4,8 @@ import http from "node:http";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -17,7 +18,7 @@ const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), "public")
 const NAMES = path.join(PUBLIC, "..", "names.json");
 const TASKS = process.env.MODEL_TASKS_FILE || path.join(PUBLIC, "..", "tasks.jsonl"); // written by model-tasks.py
 // depth: 1 = <root>/<project>/..., 2 = <root>/<project>/<worktree>/...
-const { roots: ROOTS, hosts, python = "/usr/bin/python3" } = JSON.parse(await readFile(path.join(PUBLIC, "..", "config.json"), "utf8"));
+const { roots: ROOTS, hosts, python = "/usr/bin/python3", lumina: LUMINA } = JSON.parse(await readFile(path.join(PUBLIC, "..", "config.json"), "utf8"));
 const SKIP = new Set(["node_modules", "venv", "__pycache__", "site-packages", "Library"]);
 const HOSTS = new Set([...hosts, `127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 // The version is in the URL, so browsers may keep these files for good.
@@ -131,6 +132,97 @@ async function attachSlices(files, models) {
     }
   }
 }
+// Colour prints saved in Lumina Studio's own library. Its database is copied before it is opened,
+// so Lumina's files are only ever read.
+let pictures = new Map(), library = new Map(), libraryTag = "";
+async function readLibrary() {
+  if (!LUMINA) return;
+  const db = path.join(LUMINA.library, "index.sqlite3");
+  const tags = await Promise.all([db, db + "-wal"].map((f) => stat(f).then((s) => `${s.size}:${s.mtimeMs}`, () => "")));
+  if (!tags[0]) { library = new Map(); libraryTag = ""; return; } // Lumina not installed or not used yet
+  if (tags.join() === libraryTag) return;
+  const { DatabaseSync } = await import("node:sqlite");
+  const dir = await mkdtemp(path.join(tmpdir(), "models-viewer-"));
+  try {
+    await copyFile(db, path.join(dir, "a.db"));
+    if (tags[1]) await copyFile(db + "-wal", path.join(dir, "a.db-wal"));
+    const copy = new DatabaseSync(path.join(dir, "a.db"));
+    let rows, libraryId;
+    try {
+      libraryId = JSON.parse(await readFile(path.join(LUMINA.library, "library.json"), "utf8")).libraryId;
+      rows = copy.prepare(`SELECT w.id AS work, w.title, g.created_at AS at, a.format, a.summary_json AS summary,
+          a.thumbnail_relpath AS thumb, e.sha256, o.relpath
+        FROM work w JOIN generation g ON g.work_id = w.id JOIN edge e ON e.generation_id = g.id AND e.role = 'output'
+        JOIN asset a ON a.id = e.asset_id LEFT JOIN object o ON o.sha256 = e.sha256
+        ORDER BY g.created_at DESC, e.ordinal`).all();
+    } finally { copy.close(); }
+    const next = new Map(), works = new Set();
+    const inside = (base, rel) => { const p = path.resolve(base, rel); return p.startsWith(path.resolve(base) + path.sep) ? p : null; };
+    for (const r of rows) { // newest version of each work
+      if (works.has(r.work) || !/^[0-9a-f]{64}$/.test(r.sha256 || "")) continue;
+      const files = {
+        glb: path.join(LUMINA.library, "previews", "v1", `${r.sha256}.glb`),
+        png: r.thumb && inside(path.join(LUMINA.cache, "library", libraryId), r.thumb),
+        print: r.relpath && inside(LUMINA.library, r.relpath),
+      };
+      for (const k of Object.keys(files)) if (!files[k] || !(await stat(files[k]).catch(() => null))) delete files[k];
+      if (!files.glb && !files.png) continue;
+      works.add(r.work);
+      const info = JSON.parse(r.summary || "{}"), id = idOf(`lumina/${r.work}`);
+      next.set(id, { files, sha: r.sha256, name: `${r.title}.${r.format}`, info: {
+        id, title: "Lumina 疊色", label: r.title, kind: "main", order: 0, mtime: Date.parse(r.at), slices: [], versions: [],
+        source: "Lumina 作品庫", file: r.title, picture: files.glb ? "glb" : "png", print: Boolean(files.print),
+        colors: (info.filamentColors || []).filter((c) => /^#[0-9a-f]{6}/i.test(c)).map((c) => c.slice(0, 7)),
+        layer: info.layerHeightMm, swaps: info.plannedToolChanges, size: info.dimensionsMm,
+      } });
+    }
+    library = next;
+    libraryTag = tags.join();
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}
+// Prints made in Lumina but only downloaded never reach its library, and Lumina deletes them when it
+// cleans up. Keep a copy of each, with the cover picture inside it.
+const PRINTS = path.join(VERSIONS, "prints");
+const prints = new Map(), printsSeen = new Map();
+async function keepPrints() {
+  if (!LUMINA?.output) return;
+  for (const name of await readdir(LUMINA.output).catch(() => [])) {
+    if (!/^model-[0-9a-f]{32}\.3mf$|_Lumina_.*\.3mf$/.test(name)) continue;
+    const file = path.join(LUMINA.output, name), s = await stat(file).catch(() => null);
+    if (!s || Date.now() - s.mtimeMs < 10000 || printsSeen.get(file) === s.mtimeMs) continue;
+    try {
+      const body = await readFile(file), sha = createHash("sha256").update(body).digest("hex");
+      const base = path.join(PRINTS, sha);
+      if (!(await stat(base + ".json").catch(() => null))) {
+        const part = async (p, encoding) => (await run("/usr/bin/unzip", ["-p", file, p], { maxBuffer: 2e7, encoding })).stdout;
+        const png = await part("Metadata/plate_1.png", "buffer"), settings = JSON.parse(await part("Metadata/project_settings.config", "utf8"));
+        await mkdir(PRINTS, { recursive: true });
+        await writeFile(base + ".3mf", body);
+        await writeFile(base + ".png", png);
+        await writeFile(base + ".json", JSON.stringify({ name, at: s.mtimeMs, colors: settings.filament_colour, layer: Number(settings.layer_height) }));
+      }
+      printsSeen.set(file, s.mtimeMs);
+    } catch (e) { printsSeen.set(file, s.mtimeMs); console.error("print", name, e.message); }
+  }
+}
+async function readPrints() {
+  for (const name of await readdir(PRINTS).catch(() => [])) {
+    const sha = name.match(/^([0-9a-f]{64})\.json$/)?.[1];
+    if (!sha || prints.has(sha)) continue;
+    const kept = JSON.parse(await readFile(path.join(PRINTS, name), "utf8")), id = idOf(`print/${sha}`);
+    const own = kept.name.match(/^(.+)_Lumina_/)?.[1];
+    const label = own || `疊色 ${new Date(kept.at).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })}`;
+    prints.set(sha, { files: { png: path.join(PRINTS, sha + ".png"), print: path.join(PRINTS, sha + ".3mf") }, sha, id, name: `${label.replace(/[/:]/g, "-").replace(/\s+/g, " ")}.3mf`, info: {
+      id, title: "Lumina 疊色", label, kind: "main", order: 0, mtime: kept.at, slices: [], versions: [], source: "Lumina 下載", file: kept.name,
+      picture: "png", print: true, colors: (kept.colors || []).filter((c) => /^#[0-9a-f]{6}/i.test(c)).map((c) => c.slice(0, 7)), layer: kept.layer,
+    } });
+  }
+}
+async function readPictures() {
+  for (const step of [readLibrary, keepPrints, readPrints]) await step().catch((e) => console.error("lumina", e.message));
+  const saved = new Set([...library.values()].map((p) => p.sha)); // the library entry is the better one
+  pictures = new Map([...library, ...[...prints.values()].filter((p) => !saved.has(p.sha)).map((p) => [p.id, p])]);
+}
 const idOf = (file) => createHash("sha256").update(file).digest("hex").slice(0, 16);
 
 const slices = new Map();
@@ -177,6 +269,7 @@ function scan() {
       const all = Object.hasOwn(versions, info.key) ? versions[info.key] : [];
       info.versions = all.filter((v) => v.id !== versionId(info.hash)).sort((a, b) => b.mtime - a.mtime).slice(0, 20);
     }
+    await readPictures();
     index = next; scannedAt = Date.now();
   })().finally(() => { scanning = null; }));
 }
@@ -252,7 +345,7 @@ http.createServer(async (req, res) => {
     if (req.method !== "GET" && req.method !== "HEAD") return send(405, "text/plain", "not allowed");
     if (url.pathname === "/api/models") {
       await scan();
-      const list = [...index.values()].map(({ info: { hash, key, ...m } }) => m).sort((a, b) => a.order - b.order || b.mtime - a.mtime);
+      const list = [...index.values(), ...pictures.values()].map(({ info: { hash, key, ...m } }) => m).sort((a, b) => a.order - b.order || b.mtime - a.mtime);
       return send(200, "application/json", JSON.stringify(list));
     }
     if (url.pathname === "/api/tasks") {
@@ -278,6 +371,16 @@ http.createServer(async (req, res) => {
       }
       res.writeHead(200, { "content-type": "model/stl", "content-length": s.size, "content-disposition": attachment(path.basename(hit.file)) });
       return createReadStream(hit.file).on("error", () => res.destroy()).pipe(res);
+    }
+    const [, pictureId, part] = url.pathname.match(/^\/api\/picture\/([0-9a-f]{16})\.(glb|png|print)$/) || [];
+    if (pictureId) {
+      if (!pictures.has(pictureId)) await scan();
+      const hit = pictures.get(pictureId), file = hit?.files[part];
+      const s = file && await stat(file).catch(() => null);
+      if (!s) return send(404, "text/plain", "not found");
+      if (part !== "print") return await sendCached(req, res, part === "glb" ? "model/gltf-binary" : "image/png", file, `${s.size}:${s.mtimeMs}`, () => readFile(file));
+      res.writeHead(200, { "content-type": "application/octet-stream", "content-length": s.size, "content-disposition": attachment(hit.name) });
+      return createReadStream(file).on("error", () => res.destroy()).pipe(res);
     }
     const version = url.pathname.match(/^\/api\/version\/([0-9a-f]{32})$/)?.[1];
     if (version) {

@@ -34,6 +34,11 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 
 正式環境由 LaunchAgent `com.lotus.models-viewer` 執行。改 `server.mjs` 後要重新啟動；改 `public/` 只要重新整理網頁。
 
+## Lumina 疊色
+
+- `config.json` 的 `lumina`：`library` 是作品庫、`cache` 是縮圖快取、`output` 是 Lumina 的 `output/models`。全部只讀；資料庫先複製再開。
+- 作品庫只有在 Lumina 按「在切片軟體開啟」時才會新增，這類有 3D 彩色預覽。只下載的列印檔從 `output` 收，並留一份在 `versions/prints/`，只有圖片。
+
 ## 量尺寸、剖面、版本比較
 
 - 畫面上的尺寸用 cm（模型檔本身是 mm；層高照切片軟體用 mm）。
