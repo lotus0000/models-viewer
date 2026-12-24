@@ -42,7 +42,7 @@ def main():
     p.add_argument("--out", type=pathlib.Path, required=True)
     p.add_argument("--printer", default="P3C")
     p.add_argument("--filament", default="Bambu PLA Basic")
-    p.add_argument("--plate", help="bed type; default Cool Plate for PLA, Textured PEI Plate otherwise")
+    p.add_argument("--plate", default="Textured PEI Plate", help="bed type; default is the plate that ships with the P3C")
     p.add_argument("--copies", type=int, default=1)
     p.add_argument("--walls", type=int, default=3)
     p.add_argument("--bottoms", type=int, default=4)
@@ -59,10 +59,9 @@ def main():
     machine, process, filament = (profile(root, *x) for x in
         (("machine", machine_name), ("process", process_name), ("filament", filament_name)))
     material = filament["filament_type"][0]
-    plate = o.plate or ("Cool Plate" if material == "PLA" else "Textured PEI Plate")
     machine["printer_settings_id"] = machine_name
     process.update(print_settings_id=process_name, wall_loops=str(o.walls), bottom_shell_layers=str(o.bottoms),
-                   sparse_infill_density=f"{o.infill}%", enable_support="0", curr_bed_type=plate)
+                   sparse_infill_density=f"{o.infill}%", enable_support="0", curr_bed_type=o.plate)
     filament["filament_settings_id"] = [filament_name]
     name = f'{o.stl.stem}{f"_x{o.copies}" if o.copies > 1 else ""}_{o.printer}_{material}.gcode.3mf'
     with tempfile.TemporaryDirectory() as tmp:
@@ -70,7 +69,7 @@ def main():
         for kind, data in (("machine", machine), ("process", process), ("filament", filament)):
             (tmp / f"{kind}.json").write_text(json.dumps(data))
         command = [str(app / "MacOS/BambuStudio"), "--slice", "0", "--debug", "1", "--arrange", "1", "--orient", "0",
-                   "--curr-bed-type", plate, "--load-settings", f"{tmp}/machine.json;{tmp}/process.json",
+                   "--curr-bed-type", o.plate, "--load-settings", f"{tmp}/machine.json;{tmp}/process.json",
                    "--load-filaments", f"{tmp}/filament.json"]
         if o.copies > 1:
             command += ["--clone-objects", str(o.copies)]

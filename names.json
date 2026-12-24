@@ -9,7 +9,9 @@
     ["portal_contour_left", "Portal 托架 左"], ["portal_contour_right", "Portal 托架 右"],
     ["connector", "托架連接鍵"],
     ["connector_test_020", "連接鍵試印 間隙 0.20", "test"], ["connector_test_030", "連接鍵試印 間隙 0.30", "test"],
-    ["connector_test_040", "連接鍵試印 間隙 0.40", "test"] ] },
+    ["connector_test_040", "連接鍵試印 間隙 0.40", "test"],
+    ["connector_test_half_030", "接縫試印 間隙 0.30（印 2 件）", "test"], ["connector_test_half_040", "接縫試印 間隙 0.40（印 2 件）", "test"],
+    ["connector_test_half_050", "接縫試印 間隙 0.50（印 2 件）", "test"] ] },
   { "project": "swatch-box", "path": "", "title": "Lumina 色卡盒", "items": [
     ["swatch_box_body", "盒身"], ["swatch_box_lid", "盒蓋"] ] },
   { "project": "Lumina-Layers", "path": "", "title": "Lumina 色卡盒", "items": [
