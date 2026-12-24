@@ -209,6 +209,52 @@ test("a figure keeps its own colours", { skip }, async () => {
   await choose("組裝圖");
   await shows("高 1.00 cm");
 });
+test("the model stays whole when its space gets narrow, and the title stays tidy", { skip }, async () => {
+  const cut = async () => page.evaluate( // model pixels at the left and right edge
+    async (b) => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(b), (c) => c.charCodeAt(0))])), x = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }).getContext("2d");
+    x.drawImage(image, 0, 0);
+    const back = x.getImageData(image.width - 2, image.height - 2, 1, 1).data; let n = 0;
+    for (const at of [1, image.width - 2]) { const d = x.getImageData(at, 0, 1, image.height).data; for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - back[0]) + Math.abs(d[i + 1] - back[1]) + Math.abs(d[i + 2] - back[2]) > 12) n++; }
+    return n;
+  }, await (await page.$("canvas")).screenshot({ encoding: "base64" }));
+  await page.evaluate(() => [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith("小恐龍")).click());
+  await shows("手辦｜小恐龍");
+  await page.evaluate(() => { document.querySelector("#info details").open = true; });
+  await settle();
+  await page.setViewport({ width: 1100, height: 1000 });
+  await settle(300);
+  const [w, h] = await page.$eval("canvas", (c) => [c.clientWidth, c.clientHeight]);
+  assert.ok(w < h, `the space is upright (${w}×${h})`);
+  assert.equal(await cut(), 0);
+  await page.setViewport({ width: 1200, height: 800 });
+  // While the next model loads, the closed card only changes its words.
+  await page.evaluate(() => { document.querySelector("#info details").open = false; });
+  await settle();
+  const widths = await page.evaluate(async () => {
+    const card = document.querySelector("#info"), seen = [];
+    const o = new MutationObserver(() => seen.push(Math.round(card.getBoundingClientRect().width))); o.observe(card, { childList: true, subtree: true, characterData: true });
+    [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith("組裝圖")).click();
+    while (!card.textContent.includes("高 1.00 cm")) await new Promise((r) => setTimeout(r, 20));
+    o.disconnect(); return seen;
+  });
+  assert.ok(widths.length && Math.max(...widths) < 260, `card widths ${widths}`);
+  await page.evaluate(() => { document.querySelector("#info details").open = true; });
+  // Escape closes the task panel.
+  await page.click("#taskbtn");
+  assert.equal(await page.$eval("#taskpanel", (e) => e.hidden), false);
+  await page.keyboard.press("Escape");
+  assert.equal(await page.$eval("#taskpanel", (e) => e.hidden), true);
+});
+test("a print that was taken away leaves the list", { skip }, async () => {
+  const { rm } = await import("node:fs/promises"), base = "/versions/prints/" + "b".repeat(64);
+  for (const [end, body] of [[".3mf", "x"], [".png", "x"], [".json", JSON.stringify({ name: "g.3mf", at: 1, label: "舊的手辦", colors: [] })]]) await s.put(base.slice(1) + end, body);
+  await nextScan();
+  assert.ok((await s.models()).models.some((m) => m.label === "舊的手辦"));
+  await rm(s.dir + base + ".json");
+  await nextScan();
+  assert.ok(!(await s.models()).models.some((m) => m.label === "舊的手辦"));
+});
 test("double click on a part opens it", { skip }, async () => {
   const { x, y, width, height } = await (await page.$("canvas")).boundingBox();
   await page.mouse.click(x + width / 2, y + height / 2, { count: 2 });

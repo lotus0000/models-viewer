@@ -22,12 +22,16 @@ let due = 0;
 const drawNow = () => { cancelAnimationFrame(due); due = 0; renderer.render(scene, camera); paintMarks(); };
 const draw = () => { due ||= requestAnimationFrame(drawNow); };
 controls.addEventListener("change", draw);
+// How much of the space around the model fits in the narrower direction of the picture.
+const reach = () => { const half = THREE.MathUtils.degToRad(camera.fov) / 2; return Math.sin(Math.min(half, Math.atan(Math.tan(half) * camera.aspect))); };
 new ResizeObserver(() => {
   const { clientWidth: w, clientHeight: h } = main;
   if (!w || !h) return;
+  const before = reach();
   renderer.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  camera.position.sub(controls.target).multiplyScalar(before / reach()).add(controls.target); // as much of the model stays in sight
   drawNow(); // resizing clears the picture
 }).observe(main);
 
@@ -36,10 +40,8 @@ const cm = (mm, digits = 3) => (mm / 10).toFixed(digits);
 const VIEWS = { iso: [1, -1.3, 0.9], top: [0, -0.001, 1], front: [0, -1, 0], side: [1, 0, 0], bottom: [0, -0.001, -1], figure: [1, -0.6, 0.35] };
 const firstView = (m) => (m?.figure ? "figure" : m?.picture ? "top" : "iso");
 function fit(direction) {
-  const fov = THREE.MathUtils.degToRad(camera.fov) / 2;
-  const half = Math.min(fov, Math.atan(Math.tan(fov) * camera.aspect));
   controls.target.set(0, 0, 0);
-  camera.position.copy(direction).setLength((radius / Math.sin(half)) * 1.1);
+  camera.position.copy(direction).setLength((radius / reach()) * 1.1);
   camera.near = radius / 100;
   camera.far = radius * 100;
   camera.updateProjectionMatrix();
@@ -396,7 +398,10 @@ function setMeasuring(on) {
   clearPoints();
 }
 $("#measure").onclick = () => setMeasuring(!measuring);
-addEventListener("keydown", (e) => { if (e.key === "Escape" && measuring) setMeasuring(false); });
+addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || printsBox.open) return;
+  if (measuring) setMeasuring(false); else openTasks(false); // unsaved words are kept
+});
 
 // What is under the pointer, as the eye sees it: hidden parts and the removed side don't count.
 function under(e) {
@@ -560,7 +565,7 @@ function showInfo(m) {
   const skip = (textContent) => el("i", { hidden: true, textContent }); // read as text, not shown
   const dims = el("div", { className: "dims", hidden: m.picture === "png" }, side("長", s.x), skip(" × "), side("寬", s.y), skip(" × "), side("高", s.z), skip(" cm"));
   const box = el("details", { open: (store.get("infoOpen") ?? (wide ? "1" : "0")) === "1" },
-    el("summary", {}, el("strong", {}, el("small", { textContent: m.title }), gap("｜"), m.label, ...(m.kind === "main" ? [] : [gap("｜"), KINDS[m.kind]]), el("i"))),
+    el("summary", {}, el("strong", {}, el("small", { textContent: m.title }), gap("｜"), m.label, ...(m.kind === "main" ? [] : [gap("｜"), el("span", { textContent: KINDS[m.kind] })]), el("i"))),
     el("div", { className: "body" }, dims,
       ...(m.parts ? partInfo(m) : [
         ...(m.picture ? pictureInfo(m) : [...printInfo(m), actions(m), ...tuneInfo(m), ...versionInfo(m)]),
@@ -569,6 +574,7 @@ function showInfo(m) {
   box.ontoggle = () => { store.set("infoOpen", box.open ? "1" : "0"); place(); };
   place();
   info.replaceChildren(box);
+  info.classList.remove("busy");
   info.scrollTop = 0;
 }
 async function open(m) {
@@ -579,7 +585,9 @@ async function open(m) {
   setScope(m.parts ? { title: m.title } : m);
   history.replaceState(null, "", "#" + m.id);
   mark();
-  info.textContent = `載入 ${m.label}…`;
+  const title = info.querySelector("summary strong"); // the card keeps its size while the next model loads
+  (title || info).textContent = `載入 ${m.label}…`;
+  info.classList.toggle("busy", Boolean(title));
   apartBtn.hidden = true;
   // A picture alone has no real size, so there is nothing to measure or cut.
   const flat = m.picture === "png";
@@ -601,6 +609,7 @@ async function open(m) {
   } catch (e) {
     if (mine !== token) return;
     put(null);
+    info.classList.remove("busy");
     info.textContent = `打不開 ${m.label}：${e.message}`;
   }
 }

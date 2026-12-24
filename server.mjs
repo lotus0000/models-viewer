@@ -286,7 +286,9 @@ async function keepPrints() {
   }
 }
 async function readPrints() {
-  for (const name of await readdir(PRINTS).catch(() => [])) {
+  const names = await readdir(PRINTS).catch(() => []);
+  for (const sha of prints.keys()) if (!names.includes(sha + ".json")) prints.delete(sha); // taken away
+  for (const name of names) {
     const sha = name.match(/^([0-9a-f]{64})\.json$/)?.[1];
     if (!sha || prints.has(sha)) continue;
     const kept = JSON.parse(await readFile(path.join(PRINTS, name), "utf8")), id = idOf(`print/${sha}`);

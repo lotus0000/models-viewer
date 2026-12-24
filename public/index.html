@@ -62,6 +62,8 @@ canvas{display:block;touch-action:none}:is(.measuring,.marking) canvas{cursor:cr
 #info>details>summary strong small{font-weight:400}#info>details[open]>summary strong small{display:block}
 #info>details[open]>summary strong s{position:absolute;opacity:0}#info summary s{text-decoration:none;color:var(--muted);font-weight:400}
 #info summary i{font-style:normal;color:var(--warn)}
+#info>details[open]>summary strong span{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:9px;background:var(--raise);font-size:12px;font-weight:400;color:var(--muted);vertical-align:2px}
+#info.busy .body{opacity:.4;pointer-events:none}
 .body{display:grid;gap:14px;padding:14px 0 6px}
 .body small,.body>p{display:block;margin:0}
 .dims{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
@@ -69,7 +71,7 @@ canvas{display:block;touch-action:none}:is(.measuring,.marking) canvas{cursor:cr
 .dims b{display:block;font-size:17px;font-weight:600;color:var(--text);font-variant-numeric:tabular-nums}.dims b::after{content:" cm";font-size:12px;font-weight:400;color:var(--muted)}
 .facts{display:grid;gap:3px}.facts small:first-child{font-size:14px;color:var(--text)}
 .inks{display:flex;gap:6px}.inks i{width:20px;height:20px;border-radius:50%;border:1px solid #8a949f}
-.acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}.acts>:is(a,button){text-align:center}.acts>:only-child,.acts>.main,.acts>small,.acts>.main:first-child+button{grid-column:1/-1}
+.acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}.acts>:is(a,button){text-align:center}.acts>:only-child,.acts>.main,.acts>small,.acts>.main:first-child~button:nth-child(even),.acts:not(:has(.main))>button:nth-child(odd){grid-column:1/-1}
 .parts{display:grid;gap:6px}.parts button{text-align:left}#info .parts [aria-current=true],#info .compare [aria-current=true]{border-color:var(--warn);color:var(--warn)}
 #info select{display:block;width:100%}
 .compare{display:flex;flex-wrap:wrap;gap:6px}.compare small{flex-basis:100%}.compare:empty,.tune>div:empty{display:none}
