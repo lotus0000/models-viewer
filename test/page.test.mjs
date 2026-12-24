@@ -449,10 +449,16 @@ test("settings change the language and the unit, and can be reset", { skip }, as
   await p.select("#set-unit", "m");
   assert.deepEqual([asked, await p.$eval("#set-unit", (e) => e.value), await p.$eval("#marktext", (e) => e.value)], [1, "mm", "x"]);
   p.once("dialog", (d) => d.accept());
-  await p.evaluate(() => { localStorage.setItem("tune:x", "{}"); localStorage.setItem("color", "#cf3f3a"); localStorage.setItem("color:keep", "#4ba56a"); });
+  const blockId = await p.evaluate(() => [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith("block")).dataset.id);
+  await p.evaluate((id) => { localStorage.setItem("tune:x", "{}"); localStorage.setItem("color", "#cf3f3a"); localStorage.setItem("color:" + id, "#4ba56a"); }, blockId);
   await Promise.all([p.waitForNavigation({ waitUntil: "networkidle0" }), p.click("#reset")]);
   await details("長 2\\.00 × 寬 2\\.00 × 高 1\\.00 cm");
-  assert.deepEqual(await p.evaluate(() => [localStorage.getItem("color"), localStorage.getItem("color:keep"), localStorage.getItem("tune:x"), Boolean(localStorage.getItem("seen"))]), [null, null, "{}", true]);
+  assert.deepEqual(await p.evaluate((id) => [localStorage.getItem("color"), localStorage.getItem("color:" + id), localStorage.getItem("tune:x"), Boolean(localStorage.getItem("seen"))], blockId), [null, null, "{}", true]);
+  await p.evaluate(() => { document.querySelector("#settings").close(); if (document.querySelector("#colors").hidden) document.querySelector("#colorbtn").click(); });
+  assert.equal(await p.$eval('#colors [aria-pressed="true"]', (e) => e.dataset.color), "#5f9fd4");
+  assert.equal(await p.evaluate(() => [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith("block")).style.getPropertyValue("--model")), "#5f9fd4");
+  await p.click("#settingsbtn");
+  await p.waitForSelector("#settings[open]");
   await Promise.all([p.waitForNavigation({ waitUntil: "networkidle0" }), p.click("#clear")]);
   assert.equal(await p.evaluate(() => localStorage.getItem("tune:x")), null);
   await p.close();
@@ -514,27 +520,154 @@ test("each model keeps its own preview colour", { skip }, async () => {
   assert.equal(await swatch(), "#cf3f3a");
   await openNamed("lid");
   assert.equal(await swatch(), "#4ba56a");
-  await openNamed("組裝圖");
-  assert.equal(await p.$eval("#colorbtn", (b) => b.offsetParent === null), false);
-  if (await p.evaluate(() => [...document.querySelectorAll("#list button")].some((b) => b.textContent.startsWith("小恐龍")))) {
-    await openNamed("小恐龍");
-    assert.equal(await p.$eval("#colorbtn", (b) => b.offsetParent === null), true);
-    await openNamed("base");
-    await openColours();
-    assert.equal(await swatch(), "#cf3f3a");
-  }
   await p.close();
 });
 test("an older shared colour still paints models that have none of their own", { skip }, async () => {
   const p = await visit({ width: 1200, height: 800 });
-  await p.evaluate(() => { localStorage.setItem("color", "#cf3f3a"); localStorage.setItem("color:gone", "nope"); });
+  const idOf = (name) => p.evaluate((n) => [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith(n)).dataset.id, name);
+  const baseId = await idOf("base"), lidId = await idOf("lid");
+  await p.evaluate((ids) => {
+    localStorage.setItem("color", "#CF3F3A");
+    localStorage.setItem("color:" + ids.base, "#4ba56a");
+    localStorage.setItem("color:" + ids.lid, "nope");
+    localStorage.setItem("color:gone", "nope");
+  }, { base: baseId, lid: lidId });
   await Promise.all([p.waitForNavigation({ waitUntil: "networkidle0" }), p.reload()]);
   await p.waitForFunction(() => /長 /.test(document.querySelector("#info").textContent));
   if (await p.$eval("#colors", (e) => e.hidden)) await p.click("#colorbtn");
-  assert.equal(await p.$eval('#colors [aria-pressed="true"]', (e) => e.dataset.color), "#cf3f3a");
+  await p.evaluate(() => [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith("base")).click());
+  await p.waitForFunction(() => [...document.querySelectorAll("#list button")].some((b) => b.textContent.startsWith("base") && b.getAttribute("aria-current") === "true") && !document.querySelector("#info").classList.contains("busy"));
+  assert.equal(await p.$eval('#colors [aria-pressed="true"]', (e) => e.dataset.color), "#4ba56a");
   await p.evaluate(() => [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith("lid")).click());
   await p.waitForFunction(() => [...document.querySelectorAll("#list button")].some((b) => b.textContent.startsWith("lid") && b.getAttribute("aria-current") === "true") && !document.querySelector("#info").classList.contains("busy"));
   assert.equal(await p.$eval('#colors [aria-pressed="true"]', (e) => e.dataset.color), "#cf3f3a");
+  assert.equal(await p.evaluate(() => localStorage.getItem("color")), "#CF3F3A");
+  assert.equal(await p.evaluate((id) => localStorage.getItem("color:" + id), lidId), "nope");
+  assert.equal(await p.evaluate(() => localStorage.getItem("color:gone")), "nope");
+  await p.close();
+});
+test("an assembly keeps each part colour, including white, and follows the selected part", { skip }, async () => {
+  const p = await visit({ width: 1200, height: 800 });
+  const pick = (name) => p.evaluate((n) => [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith(n)).click(), name);
+  const openColours = async () => { if (await p.$eval("#colors", (e) => e.hidden)) await p.click("#colorbtn"); };
+  const swatch = () => p.$eval('#colors [aria-pressed="true"]', (e) => e.dataset.color).catch(() => null);
+  const thumb = (name) => p.evaluate((n) => [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith(n)).style.getPropertyValue("--model"), name);
+  const idOf = (name) => p.evaluate((n) => [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith(n)).dataset.id, name);
+  const openNamed = async (name) => {
+    await pick(name);
+    await p.waitForFunction((n) => {
+      const b = [...document.querySelectorAll("#list button")].find((x) => x.getAttribute("aria-current") === "true");
+      return Boolean(b && b.textContent.startsWith(n) && !document.querySelector("#info").classList.contains("busy") && /長 |Length /.test(document.querySelector("#info").textContent));
+    }, { timeout: 8000 }, name);
+  };
+  const paint = async (hex) => {
+    await openColours();
+    if (await p.$(`#colors [data-color="${hex}"]`)) await p.click(`#colors [data-color="${hex}"]`);
+    else await p.$eval("#colors input", (e, value) => { e.value = value; e.dispatchEvent(new Event("input")); }, hex);
+  };
+  const pixels = async () => {
+    const png = await (await p.$("canvas")).screenshot({ encoding: "base64" });
+    return p.evaluate(async (b) => {
+      const image = await createImageBitmap(await (await fetch("data:image/png;base64," + b).catch(() => ({ blob: () => new Blob([Uint8Array.from(atob(b), (c) => c.charCodeAt(0))]) }))).blob());
+      const c = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }).getContext("2d");
+      c.drawImage(image, 0, 0);
+      const data = c.getImageData(0, 0, image.width, image.height).data, corner = [...c.getImageData(image.width - 3, image.height - 3, 1, 1).data];
+      let red = 0, green = 0, white = 0;
+      for (let i = 0; i < data.length; i += 16) {
+        if (data[i] > data[i + 1] + 25 && data[i] > data[i + 2] + 25) red++;
+        if (data[i + 1] > data[i] + 20 && data[i + 1] > data[i + 2] + 20) green++;
+        if (data[i] > 200 && data[i + 1] > 200 && data[i + 2] > 200) white++;
+      }
+      return { red, green, white, corner };
+    }, png);
+  };
+  const clickCanvas = async (fx, fy) => {
+    const box = await (await p.$("canvas")).boundingBox();
+    await p.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
+    await settle();
+  };
+  await openNamed("base");
+  await paint("#cf3f3a");
+  await openNamed("lid");
+  await paint("#4ba56a");
+  await openNamed("組裝圖");
+  await openColours();
+  const mixed = await pixels();
+  assert.ok(mixed.red > 20 && mixed.green > 20, `assembly should show red and green parts, got ${JSON.stringify(mixed)}`);
+  assert.equal(await swatch(), null);
+  assert.match(await p.$eval("#colorbtn i", (e) => e.style.background), /gradient/);
+  await clickCanvas(0.5, 0.45);
+  const selected = await p.$eval("#info summary i", (e) => e.textContent);
+  assert.match(selected, /base|lid/);
+  const chosen = selected.includes("lid") ? "#4ba56a" : "#cf3f3a";
+  assert.equal(await swatch(), chosen);
+  await paint("#efc73c");
+  const baseId = await idOf("base"), lidId = await idOf("lid");
+  if (selected.includes("lid")) {
+    assert.equal(await p.evaluate((id) => localStorage.getItem("color:" + id), lidId), "#efc73c");
+    assert.equal(await p.evaluate((id) => localStorage.getItem("color:" + id), baseId), "#cf3f3a");
+  } else {
+    assert.equal(await p.evaluate((id) => localStorage.getItem("color:" + id), baseId), "#efc73c");
+    assert.equal(await p.evaluate((id) => localStorage.getItem("color:" + id), lidId), "#4ba56a");
+  }
+  await clickCanvas(0.02, 0.02);
+  await p.waitForFunction(() => !document.querySelector("#info summary i")?.textContent);
+  await paint("#8662b8");
+  assert.equal(await p.evaluate((id) => localStorage.getItem("color:" + id), baseId), "#8662b8");
+  assert.equal(await p.evaluate((id) => localStorage.getItem("color:" + id), lidId), "#8662b8");
+  assert.equal(await swatch(), "#8662b8");
+  assert.equal(await thumb("組裝圖"), "#8662b8");
+  await openNamed("base");
+  await paint("#cf3f3a");
+  await openNamed("lid");
+  await paint("#ffffff");
+  await openNamed("組裝圖");
+  const white = await pixels();
+  assert.ok(white.red > 20, `white on the lid should leave the base red, got ${JSON.stringify(white)}`);
+  assert.ok(white.white > 10, `assembly should still show the white part, got ${JSON.stringify(white)}`);
+  await openNamed("base");
+  await paint("#2a2c2f");
+  await openNamed("lid");
+  await paint("#2a2c2f");
+  await openNamed("組裝圖");
+  assert.equal(await swatch(), "#2a2c2f");
+  assert.equal(await thumb("組裝圖"), "#2a2c2f");
+  const dark = await pixels();
+  assert.ok(dark.corner[0] + dark.corner[1] + dark.corner[2] > 180, `dark assembly should use the lighter backdrop, got ${dark.corner}`);
+  await p.close();
+});
+test("a fixed-colour figure ignores preview colours and keeps a dark thumbnail backdrop", { skip }, async () => {
+  if (!(await s.models()).models.some((m) => m.label === "小恐龍")) {
+    const pts = new Float32Array([0, 0, 0, 0.04, 0, 0, 0, 0, 0.03, 0, 0.02, 0]), order = new Uint32Array([0, 1, 2, 0, 3, 1, 1, 3, 2, 2, 3, 0]), bin = Buffer.concat([Buffer.from(pts.buffer), Buffer.from(order.buffer)]);
+    let json = JSON.stringify({ accessors: [{ bufferView: 0, componentType: 5126, count: 4, type: "VEC3" }, { bufferView: 1, componentType: 5125, count: 12, type: "SCALAR" }], bufferViews: [{ byteOffset: 0, byteLength: 48 }, { byteOffset: 48, byteLength: 48 }],
+      materials: [{ pbrMetallicRoughness: { baseColorFactor: [1, 0, 0, 1] } }], meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }] });
+    json += " ".repeat((4 - (json.length % 4)) % 4);
+    const word = (...n) => Buffer.from(new Uint32Array(n).buffer), base = "versions/prints/" + "a".repeat(64);
+    await s.put(base + ".glb", Buffer.concat([word(0x46546c67, 2, 28 + json.length + bin.length, json.length, 0x4e4f534a), Buffer.from(json), word(bin.length, 0x4e4942), bin]));
+    await s.put(base + ".3mf", "x");
+    await s.put(base + ".json", JSON.stringify({ name: "f.3mf", at: 1, title: "手辦", figure: true, label: "小恐龍", source: "MakerWorld", colors: ["#ff0000"], steps: ["先印第 1 盤"] }));
+    await nextScan();
+  }
+  const p = await visit({ width: 1200, height: 800 });
+  await p.evaluate(() => localStorage.setItem("color", "#2a2c2f"));
+  await Promise.all([p.waitForNavigation({ waitUntil: "networkidle0" }), p.reload()]);
+  await p.waitForFunction(() => /長 /.test(document.querySelector("#info").textContent));
+  await p.evaluate(() => [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith("小恐龍")).click());
+  await p.waitForFunction(() => document.querySelector("#info").textContent.includes("小恐龍") && !document.querySelector("#info").classList.contains("busy"));
+  assert.equal(await p.$eval("#colorbtn", (b) => b.offsetParent === null), true);
+  assert.equal(await p.$eval("#list button .thumb.own", (e) => getComputedStyle(e).backgroundColor), "rgb(27, 30, 34)");
+  const png = await (await p.$("canvas")).screenshot({ encoding: "base64" });
+  const corner = await p.evaluate(async (b) => {
+    const image = await createImageBitmap(await (await fetch("data:image/png;base64," + b).catch(() => ({ blob: () => new Blob([Uint8Array.from(atob(b), (c) => c.charCodeAt(0))]) }))).blob());
+    const c = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }).getContext("2d");
+    c.drawImage(image, 0, 0);
+    return [...c.getImageData(image.width - 3, image.height - 3, 1, 1).data];
+  }, png);
+  assert.ok(corner[0] + corner[1] + corner[2] < 120, `figure backdrop should stay dark, got ${corner}`);
+  await p.evaluate(() => [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith("base")).click());
+  await p.waitForFunction(() => document.querySelector("#info").textContent.includes("base") && !document.querySelector("#info").classList.contains("busy"));
+  if (await p.$eval("#colors", (e) => e.hidden)) await p.click("#colorbtn");
+  assert.equal(await p.$eval('#colors [aria-pressed="true"]', (e) => e.dataset.color), "#2a2c2f");
   await p.close();
 });
 test("without a connection the button says so", { skip }, async () => {

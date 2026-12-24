@@ -5,7 +5,7 @@ import { openSettings, reopenSettings } from "/settings.js";
 const $ = (s) => document.querySelector(s);
 translate(document.body);
 const main = $("main"), info = $("#info"), list = $("#list"), q = $("#q");
-let models = [], current = null, shown = null, radius = 100, token = 0;
+let models = [], current = null, shown = null, radius = 100, token = 0, openModel = null, picked = null;
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.localClippingEnabled = true;
@@ -60,9 +60,10 @@ for (const b of document.querySelectorAll("#views [data-v]")) b.onclick = () => 
 // An older single "color" key is still the fallback for models that have no colour of their own.
 const COLORS = [["藍", "#5f9fd4"], ["白", "#eeeeea"], ["灰", "#8d949b"], ["黑", "#2a2c2f"], ["紅", "#cf3f3a"], ["橘", "#ee8434"], ["黃", "#efc73c"], ["綠", "#4ba56a"], ["紫", "#8662b8"], ["粉", "#eb9ab6"]];
 const HEX = /^#[0-9a-f]{6}$/i;
-const hex = (value) => (HEX.test(value) ? value : null);
+const hex = (value) => (HEX.test(value) ? value.toLowerCase() : null);
 const fallbackColor = () => hex(store.get("color")) || COLORS[0][1];
 const colorOf = (id) => hex(store.get("color:" + id)) || fallbackColor();
+const colorsOf = (m) => (m?.parts ? [...new Set(m.parts.map((p) => colorOf(p.model.id)))] : []);
 let color = fallbackColor();
 const custom = Object.assign(document.createElement("input"), { type: "color", title: t("自訂顏色") });
 custom.setAttribute("aria-label", t("自訂顏色"));
@@ -92,11 +93,16 @@ foldable(colorBtn, colorBox, "colorsOpen");
 foldable($("#viewbtn"), $("#views"), "viewsOpen");
 function shownColor(m = openModel) {
   if (!m || m.picture) return fallbackColor();
-  if (m.parts) return picked ? colorOf(picked.userData.model.id) : fallbackColor();
+  if (m.parts) {
+    if (picked && m.id === openModel?.id) return colorOf(picked.userData.model.id);
+    const colors = colorsOf(m);
+    return colors.length === 1 ? colors[0] : null; // mixed parts have no single swatch
+  }
   return colorOf(m.id);
 }
 function pick(value) {
-  if (!hex(value) || !openModel || openModel.picture) return;
+  value = hex(value);
+  if (!value || !openModel || openModel.picture) return;
   if (openModel.parts) {
     // A selected part keeps its own colour; with none selected, every part of the assembly takes this colour.
     if (picked) store.set("color:" + picked.userData.model.id, value);
@@ -107,8 +113,8 @@ function pick(value) {
 }
 // In an assembly each kind of part gets its own shade of that part's colour, so matching colours stay distinct.
 const SHADES = [1, 0.7, 0.85, 0.55];
-function tint(group, value) {
-  const own = Boolean(group.userData.assembly) && value !== "#ffffff";
+function tint(group, value, uniform = false) {
+  const own = Boolean(group.userData.assembly) && !uniform;
   for (const x of group.children) {
     const hexValue = x.userData.fixed || (own ? colorOf(x.userData.model.id) : value);
     const c = new THREE.Color(hexValue);
@@ -117,30 +123,42 @@ function tint(group, value) {
     x.children[0]?.material.color.copy(x.userData.fixed ? new THREE.Color(value) : c).lerp(new THREE.Color("#ffb454"), 0.65);
   }
 }
-function backdrop(value) {
+function dark(value) {
   const c = new THREE.Color(value);
   // Dark parts get a lighter backdrop so their edges stay visible.
-  return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b < 0.06 ? "#59626c" : "#1b1e22";
+  return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b < 0.06;
+}
+function backdrop(value) {
+  return dark(value) ? "#59626c" : "#1b1e22";
 }
 function paintThumbs() {
   for (const b of list.querySelectorAll("button")) {
     const m = models.find((x) => x.id === b.dataset.id);
     if (!m || m.picture) continue;
-    const value = m.parts ? fallbackColor() : colorOf(m.id);
+    const colors = m.parts ? colorsOf(m) : [colorOf(m.id)];
+    const value = colors.length === 1 ? colors[0] : fallbackColor();
     b.style.setProperty("--model", value);
-    b.style.setProperty("--back", backdrop(value));
+    b.style.setProperty("--back", colors.some(dark) ? "#59626c" : backdrop(value));
   }
 }
 function paint() {
-  const value = color;
-  colorBtn.firstChild.style.background = value;
-  for (const b of swatches) b.setAttribute("aria-pressed", b.dataset.color === value);
-  customBox.classList.toggle("on", !COLORS.some(([, v]) => v === value));
-  custom.value = value;
-  scene.background.set(backdrop(value));
-  if (shown) tint(shown, value);
-  document.body.style.setProperty("--model", value);
-  document.body.style.setProperty("--back", "#" + scene.background.getHexString());
+  const mixed = Boolean(openModel?.parts && !picked && shownColor() === null);
+  const value = mixed ? null : shownColor();
+  color = value;
+  if (mixed) {
+    colorBtn.firstChild.style.background = `linear-gradient(135deg, ${colorsOf(openModel).join(",")})`;
+    for (const b of swatches) b.setAttribute("aria-pressed", "false");
+    customBox.classList.remove("on");
+  } else {
+    colorBtn.firstChild.style.background = value;
+    for (const b of swatches) b.setAttribute("aria-pressed", b.dataset.color === value);
+    customBox.classList.toggle("on", !COLORS.some(([, v]) => v === value));
+    custom.value = value;
+  }
+  if (openModel?.picture) scene.background.set("#1b1e22");
+  else if (openModel?.parts) scene.background.set(colorsOf(openModel).some(dark) ? "#59626c" : backdrop(value || fallbackColor()));
+  else scene.background.set(backdrop(value || fallbackColor()));
+  if (shown) tint(shown, value || fallbackColor());
   paintThumbs();
   draw();
 }
@@ -297,7 +315,7 @@ function setApart(apart) {
 }
 
 // Clicking (not dragging) a part of an assembly shows which one it is.
-let picked = null, pressed = null;
+let pressed = null;
 const whole = (x) => (x?.userData.part ? shown.children.filter((y) => y.userData.part === x.userData.part) : x ? [x] : []);
 function choose(x) {
   for (const y of whole(picked)) y.material.emissive.set(0);
@@ -478,7 +496,7 @@ function put(group) {
   shown = group;
   if (group) {
     radius = group.userData.radius;
-    tint(group, color);
+    tint(group, color || fallbackColor());
     scene.add(group);
   }
   clearPoints();
@@ -518,7 +536,7 @@ async function compare(m, v, out, words = WORDS) {
       before.visible = mode === "old";
       fresh.userData.fixed = mode === "diff" ? "#35c46a" : null;
       for (const x of buttons) x.setAttribute("aria-current", x.value === mode);
-      tint(group, color);
+      tint(group, color || fallbackColor());
     };
     const buttons = ["diff", "new", "old"].map((value, i) =>
       el("button", { type: "button", value, textContent: words.names[i], onclick: () => { show(value); clearPoints(); applyCut(); } }));
@@ -585,7 +603,7 @@ function versionInfo(m) {
   return [choice, out];
 }
 
-let openSize = null, openModel = null;
+let openSize = null;
 function showInfo(m) {
   const s = openSize, wide = innerWidth >= 1100;
   const gap = (textContent) => el("s", { textContent });
@@ -756,7 +774,7 @@ async function drawThumbs() {
         studio = { r, cam, set };
       }
       const { r, cam, set } = studio;
-      tint(group, "#ffffff");
+      tint(group, "#ffffff", true);
       set.add(group);
       cam.position.set(...VIEWS[firstView(m)]).setLength((group.userData.radius / Math.sin(Math.PI / 12)) * 0.95);
       cam.lookAt(0, 0, 0);
@@ -1343,8 +1361,8 @@ try {
   await loadModels();
   const real = models.filter((m) => !m.parts);
   const first = models.find((m) => "#" + m.id === location.hash) || real.filter((m) => m.kind === "main").sort((a, b) => b.mtime - a.mtime)[0] || real[0];
-  const ids = new Set(models.map(thumbKey)), colors = new Set(models.filter((m) => !m.parts && !m.picture).map((m) => "color:" + m.id));
-  try { for (const k of Object.keys(localStorage)) if ((k.startsWith("thumb:") && !ids.has(k)) || (k.startsWith("color:") && !colors.has(k))) localStorage.removeItem(k); } catch { /* storage may be blocked */ }
+  const ids = new Set(models.map(thumbKey));
+  try { for (const k of Object.keys(localStorage)) if (k.startsWith("thumb:") && !ids.has(k)) localStorage.removeItem(k); } catch { /* storage may be blocked */ }
   try { seen = JSON.parse(store.get("seen")); } catch { /* start over */ }
   if (!seen || typeof seen !== "object") { // first visit: nothing is new
     seen = Object.fromEntries(real.map((m) => [m.id, m.v]));
