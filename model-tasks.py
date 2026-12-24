@@ -34,7 +34,7 @@ def fold(lines):
 def show(t, full=False):
     print(f'{t["id"]}. [{t["status"]}] {t["title"]}' + (f'（{t["project"]}{"：" if t["models"] else ""}{"、".join(t["models"])}）' if t["project"] else ""))
     for e in t["log"] if full else t["log"][-1:]:
-        print(f'   {e["at"][:16]} {e["by"]} {e["type"]}: {e.get("text") or "-"}')
+        print(f'   {e["at"][:16]} {e["by"]} {e["type"]}{" → " + e["status"] if e.get("status") else ""}: {e.get("text") or "-"}')
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

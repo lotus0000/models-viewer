@@ -1,18 +1,21 @@
-// Read-only STL viewer for https://models.noidea.work (behind Cloudflare Access).
+// STL viewer with a shared task list, for https://models.noidea.work (behind Cloudflare Access).
 // Run by launchd through node@22, which has macOS permission for the external SSD.
 import http from "node:http";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
+const run = promisify(execFile);
 const PORT = Number(process.env.MODELS_PORT || 8795);
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), "public");
 const NAMES = path.join(PUBLIC, "..", "names.json");
-const TASKS = path.join(PUBLIC, "..", "tasks.jsonl"); // written by model-tasks.py
+const TASKS = process.env.MODEL_TASKS_FILE || path.join(PUBLIC, "..", "tasks.jsonl"); // written by model-tasks.py
 // depth: 1 = <root>/<project>/..., 2 = <root>/<project>/<worktree>/...
-const { roots: ROOTS, hosts } = JSON.parse(await readFile(path.join(PUBLIC, "..", "config.json"), "utf8"));
+const { roots: ROOTS, hosts, python = "/usr/bin/python3" } = JSON.parse(await readFile(path.join(PUBLIC, "..", "config.json"), "utf8"));
 const SKIP = new Set(["node_modules", "venv", "__pycache__", "site-packages", "Library"]);
 const HOSTS = new Set([...hosts, `127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 const VENDOR = {
@@ -21,6 +24,8 @@ const VENDOR = {
   "/vendor/OrbitControls.js": "examples/jsm/controls/OrbitControls.js",
   "/vendor/STLLoader.js": "examples/jsm/loaders/STLLoader.js",
 };
+const ORIGINS = new Set([...hosts.map((h) => `https://${h}`), `http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
+const STATUSES = new Set(["todo", "doing", "review", "done"]);
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8" };
 
 async function walk(dir, out) {
@@ -30,7 +35,7 @@ async function walk(dir, out) {
     if (e.name.startsWith(".") || SKIP.has(e.name)) return;
     const p = path.join(dir, e.name);
     if (e.isDirectory()) return walk(p, out); // symlinks are neither, so never followed
-    if (e.isFile() && /\.stl$/i.test(e.name)) out.push(p);
+    if (e.isFile() && /\.(stl|gcode\.3mf)$/i.test(e.name)) out.push(p);
   }));
 }
 
@@ -58,6 +63,43 @@ async function contentHash(file, s) {
   return hash;
 }
 
+// Print facts from a Bambu Studio slice. unzip is given the path as an argument, never a shell.
+const sliceCache = new Map();
+async function readSlice(file, s) {
+  const tag = `${s.size}:${s.mtimeMs}`, old = sliceCache.get(file);
+  if (old?.tag === tag) return old.facts;
+  const part = async (name) => (await run("/usr/bin/unzip", ["-p", file, name], { maxBuffer: 8e6 })).stdout;
+  const [info, settings] = await Promise.all([part("Metadata/slice_info.config"), part("Metadata/project_settings.config").then(JSON.parse)]);
+  const sum = (key) => [...info.matchAll(new RegExp(`key="${key}" value="([\\d.]+)"`, "g"))].reduce((n, m) => n + Number(m[1]), 0);
+  const facts = {
+    seconds: sum("prediction"), grams: sum("weight"),
+    walls: Number(settings.wall_loops), bottoms: Number(settings.bottom_shell_layers),
+    layer: Number(settings.layer_height), support: settings.enable_support === "1",
+    filament: [settings.filament_type].flat()[0], printer: settings.printer_model || settings.printer_settings_id,
+  };
+  sliceCache.set(file, { tag, facts });
+  return facts;
+}
+// A slice belongs to the model in the same project whose name is the longest match.
+async function attachSlices(files, models) {
+  for (const file of files) {
+    const name = path.basename(file);
+    const fits = models.filter((m) => name.startsWith(m.info.stem) && /^[_.]/.test(name.slice(m.info.stem.length)));
+    const longest = Math.max(0, ...fits.map((m) => m.info.stem.length));
+    const s = await stat(file).catch(() => null);
+    const facts = s && longest && await readSlice(file, s).catch((e) => console.error("slice", file, e.message));
+    if (!facts) continue;
+    const id = idOf(file);
+    slices.set(id, file);
+    for (const m of fits) {
+      if (m.info.stem.length !== longest || m.info.slice?.mtime > s.mtimeMs) continue;
+      m.info.slice = { id, mtime: s.mtimeMs, stale: s.mtimeMs < m.info.mtime, ...facts };
+    }
+  }
+}
+const idOf = (file) => createHash("sha256").update(file).digest("hex").slice(0, 16);
+
+const slices = new Map();
 let index = new Map(), scanning = null, scannedAt = 0;
 function scan() {
   if (scanning) return scanning;
@@ -68,17 +110,23 @@ function scan() {
     for (const root of ROOTS) {
       const files = [];
       await walk(root.dir, files);
-      for (const file of files) {
+      const groups = new Map(); // one entry per project or worktree
+      const groupOf = (file) => path.relative(root.dir, file).split(path.sep).slice(0, root.depth).join("/");
+      for (const file of files.filter((f) => /\.stl$/i.test(f))) {
         const s = await stat(file).catch(() => null);
         if (!s) continue;
         const parts = path.relative(root.dir, file).split(path.sep);
-        const id = createHash("sha256").update(file).digest("hex").slice(0, 16);
+        const id = idOf(file);
         next.set(id, { file, info: {
           id, ...describe(rules, parts[0], parts.slice(root.depth).join("/")),
           source: root.depth > 1 ? `Orca：${parts[1]}` : "專案",
           file: parts.slice(root.depth).join("/"), mtime: s.mtimeMs,
           hash: await contentHash(file, s).catch(() => id),
         } });
+        groups.set(groupOf(file), [...(groups.get(groupOf(file)) || []), next.get(id)]);
+      }
+      for (const [group, models] of groups) {
+        await attachSlices(files.filter((f) => /\.gcode\.3mf$/i.test(f) && groupOf(f) === group), models);
       }
     }
     // Same part in several places: identical files collapse to one, and only the
@@ -94,6 +142,37 @@ function scan() {
   })().finally(() => { scanning = null; }));
 }
 
+const attachment = (name) => `attachment; filename*=UTF-8''${encodeURIComponent(name)}`;
+
+async function readBody(req) {
+  let body = "";
+  for await (const chunk of req.setEncoding("utf8")) {
+    body += chunk;
+    if (body.length > 20000) throw new Error("body too large");
+  }
+  return JSON.parse(body);
+}
+// Task changes from the page. Goes through model-tasks.py so its file lock covers the AIs too.
+async function writeTask(id, body) {
+  const text = String(body.text ?? "").trim().slice(0, 4000);
+  const args = [path.join(PUBLIC, "..", "model-tasks.py")];
+  if (id) {
+    if (body.status && !STATUSES.has(body.status)) return "狀態不正確";
+    if (!text && !body.status) return "請輸入內容";
+    args.push("log", id, "--type=note", `--text=${text}`);
+    if (body.status) args.push(`--status=${body.status}`);
+  } else {
+    const title = String(body.title ?? "").trim().slice(0, 200);
+    if (!title) return "請輸入標題";
+    args.push("add", `--text=${text}`, `--project=${String(body.project ?? "").slice(0, 100)}`);
+    if (body.model) args.push(`--model=${String(body.model).slice(0, 200)}`);
+    args.push("--by=主人", "--", title);
+  }
+  if (id) args.push("--by=主人");
+  await run(python, args, { timeout: 10000 });
+  return null;
+}
+
 http.createServer(async (req, res) => {
   const send = (code, type, body) => res.writeHead(code, { "content-type": type }).end(body);
   try {
@@ -101,8 +180,20 @@ http.createServer(async (req, res) => {
     res.setHeader("x-content-type-options", "nosniff");
     res.setHeader("content-security-policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'");
     if (!HOSTS.has(String(req.headers.host).toLowerCase())) return send(403, "text/plain", "forbidden");
-    if (req.method !== "GET" && req.method !== "HEAD") return send(405, "text/plain", "read only");
     const url = new URL(req.url, "http://x");
+    const write = url.pathname.match(/^\/api\/tasks(?:\/(\d{1,9}))?$/);
+    if (req.method === "POST" && write) {
+      // Only this page may write: other sites can't set this Origin or send JSON without a preflight.
+      if (!ORIGINS.has(req.headers.origin) || !/^application\/json\b/.test(req.headers["content-type"] || "")) {
+        return send(403, "text/plain", "forbidden");
+      }
+      let body;
+      try { body = await readBody(req); } catch { return send(400, "text/plain; charset=utf-8", "內容格式不正確或太長"); }
+      if (!body || typeof body !== "object") return send(400, "text/plain; charset=utf-8", "內容格式不正確");
+      const problem = await writeTask(write[1], body);
+      return problem ? send(400, "text/plain; charset=utf-8", problem) : send(200, "application/json", "{}");
+    }
+    if (req.method !== "GET" && req.method !== "HEAD") return send(405, "text/plain", "not allowed");
     if (url.pathname === "/api/models") {
       await scan();
       const list = [...index.values()].map(({ info: { hash, key, ...m } }) => m).sort((a, b) => a.order - b.order || b.mtime - a.mtime);
@@ -115,7 +206,7 @@ http.createServer(async (req, res) => {
         let e; try { e = JSON.parse(line); } catch { continue; }
         const t = tasks.get(e.task) || { id: e.task, title: "", project: "", models: [], status: "todo", log: [] };
         for (const k of ["title", "project", "models", "status"]) if (e[k]) t[k] = e[k];
-        t.log.push({ by: e.by, type: e.type, at: e.at, text: e.text });
+        t.log.push({ by: e.by, type: e.type, at: e.at, text: e.text, status: e.status });
         tasks.set(e.task, t);
       }
       return send(200, "application/json", JSON.stringify([...tasks.values()]));
@@ -126,8 +217,19 @@ http.createServer(async (req, res) => {
       const hit = index.get(m[1]);
       const s = hit && await stat(hit.file).catch(() => null);
       if (!s) return send(404, "text/plain", "not found");
-      res.writeHead(200, { "content-type": "model/stl" });
+      const head = { "content-type": "model/stl", "content-length": s.size };
+      if (url.searchParams.has("download")) head["content-disposition"] = attachment(path.basename(hit.file));
+      res.writeHead(200, head);
       return createReadStream(hit.file).on("error", () => res.destroy()).pipe(res);
+    }
+    const sliceId = url.pathname.match(/^\/api\/slice\/([0-9a-f]{16})$/)?.[1];
+    if (sliceId) {
+      if (!slices.has(sliceId)) await scan();
+      const file = slices.get(sliceId);
+      const s = file && await stat(file).catch(() => null);
+      if (!s) return send(404, "text/plain", "not found");
+      res.writeHead(200, { "content-type": "model/3mf", "content-length": s.size, "content-disposition": attachment(path.basename(file)) });
+      return createReadStream(file).on("error", () => res.destroy()).pipe(res);
     }
     const lib = VENDOR[url.pathname];
     if (lib) {

@@ -92,6 +92,19 @@ function paint() {
 
 paint();
 
+function printInfo(m) {
+  const link = (href, text) => Object.assign(document.createElement("a"), { href, textContent: text, download: "" });
+  const line = (text, warn) => Object.assign(document.createElement("small"), { textContent: text, className: warn ? "warn" : "" });
+  const stl = link(`/api/model/${m.id}?download`, "下載 STL"), s = m.slice;
+  if (!s) return [line("還沒有切片檔，無法估計列印時間"), stl];
+  const min = Math.round(s.seconds / 60), h = Math.floor(min / 60);
+  return [
+    line(`列印約 ${h ? h + " 小時 " : ""}${min % 60} 分 · ${s.grams.toFixed(0)} g ${s.filament} · ${s.walls} 層壁 · ${s.bottoms} 層底 · 層高 ${s.layer} mm · ${s.support ? "要支撐" : "免支撐"} · ${s.printer}`),
+    ...(s.stale ? [line("切片檔比模型舊，請重新切片再印", true)] : []),
+    stl, link(`/api/slice/${s.id}`, s.stale ? "下載舊切片檔" : "下載切片檔"),
+  ];
+}
+
 async function open(m) {
   const mine = ++token;
   current = m.id;
@@ -113,7 +126,9 @@ async function open(m) {
     mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 0.65, side: THREE.DoubleSide }));
     scene.add(mesh);
     info.replaceChildren(Object.assign(document.createElement("strong"), { textContent: `${m.title}｜${m.label}${m.kind === "main" ? "" : "｜" + KINDS[m.kind]}` }),
-      Object.assign(document.createElement("small"), { textContent: `長 ${s.x.toFixed(1)} × 寬 ${s.y.toFixed(1)} × 高 ${s.z.toFixed(1)} mm · ${m.source} · ${m.file}` }));
+      Object.assign(document.createElement("small"), { textContent: `長 ${s.x.toFixed(1)} × 寬 ${s.y.toFixed(1)} × 高 ${s.z.toFixed(1)} mm` }),
+      Object.assign(document.createElement("small"), { className: "path", textContent: `${m.source} · ${m.file}` }),
+      ...printInfo(m));
     view("iso");
   } catch (e) {
     if (mine === token) info.textContent = `打不開 ${m.label}：${e.message}`;
@@ -166,7 +181,7 @@ function render() {
 function mark() {
   for (const b of list.querySelectorAll("button")) b.setAttribute("aria-current", b.dataset.id === current);
 }
-// Task list: read only here; the AIs write to it with the model-tasks command.
+// Task list, shared with the AIs, who use the model-tasks command.
 const taskBtn = $("#taskbtn"), taskPanel = $("#taskpanel");
 const STATUS = { doing: "進行中", review: "待 review", todo: "待辦", done: "完成" };
 const TYPES = { add: "新增", change: "修改", review: "Review", note: "備註" };
@@ -182,26 +197,77 @@ function fold(key, title, right, kids) {
   d.ontoggle = () => { d.open ? opened.add(key) : opened.delete(key); };
   return d;
 }
+const drafts = new Map(); // unsent text survives redraws
+const typing = () => taskPanel.contains(document.activeElement) && /^(TEXTAREA|INPUT|SELECT)$/.test(document.activeElement.tagName);
+function draftField(tag, key, props) {
+  const f = el(tag, { ...props, value: drafts.get(key) || "" });
+  f.oninput = () => drafts.set(key, f.value);
+  return f;
+}
+function taskForm(url, fields, buttonText, keys, body) {
+  const out = el("output"), button = el("button", { textContent: buttonText });
+  const form = el("form", {}, ...fields(button), out);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    button.disabled = true;
+    out.textContent = "";
+    try {
+      const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body()) });
+      if (!r.ok) throw new Error(r.status < 500 ? await r.text() : "伺服器錯誤");
+      for (const k of keys) drafts.delete(k);
+      document.activeElement.blur();
+      await loadTasks(true);
+    } catch (err) {
+      out.textContent = `沒有儲存：${err instanceof TypeError ? "連線失敗，登入可能已過期，請重新整理" : err.message}`;
+      button.disabled = false;
+    }
+  };
+  return form;
+}
+function replyForm(t) {
+  const key = `reply${t.id}`;
+  const text = draftField("textarea", key, { placeholder: "寫意見（可留空，只改狀態）" });
+  text.setAttribute("aria-label", "意見");
+  const status = el("select", {}, el("option", { value: "", textContent: `維持「${STATUS[t.status]}」` }),
+    ...Object.entries(STATUS).filter(([s]) => s !== t.status).map(([value, name]) => el("option", { value, textContent: `改成「${name}」` })));
+  status.setAttribute("aria-label", "狀態");
+  return taskForm(`/api/tasks/${t.id}`, (b) => [text, el("div", {}, status, b)], "儲存", [key], () => ({ text: text.value, status: status.value }));
+}
+let adding = false;
+function addForm() {
+  const title = draftField("input", "title", { placeholder: "要做什麼？", required: true, maxLength: 200 });
+  title.setAttribute("aria-label", "任務標題");
+  const text = draftField("textarea", "text", { placeholder: "說明（可留空）" });
+  text.setAttribute("aria-label", "說明");
+  const target = scope;
+  const form = taskForm("/api/tasks", (b) => [el("small", { textContent: `加到：${target.title}${target.label ? "｜" + target.label : "（整個資料夾）"}` }), title, text, el("div", {}, b)],
+    "新增任務", ["title", "text"], () => ({ title: title.value, text: text.value, project: target.title, model: target.stem }));
+  const submit = form.onsubmit;
+  form.onsubmit = async (e) => { adding = false; await submit(e); if (form.isConnected) adding = true; };
+  return form;
+}
 function renderTasks() {
   const last = (t) => t.log.at(-1);
   const mine = tasks.filter(inScope);
   const rows = (s) => mine.filter((t) => t.status === s).sort((a, b) => Date.parse(last(b).at) - Date.parse(last(a).at)).map((t) =>
-    fold(t.id, t.title, STATUS[t.status], [...t.log].reverse().map((e) =>
-      el("p", {}, el("small", { textContent: `${e.by} · ${TYPES[e.type] || e.type} · ${when(e.at)}` }), e.text || ""))));
+    fold(t.id, t.title, STATUS[t.status], [replyForm(t), ...[...t.log].reverse().map((e) =>
+      el("p", {}, el("small", { textContent: `${e.by} · ${TYPES[e.type] || e.type} · ${when(e.at)}${e.status ? " · → " + (STATUS[e.status] || e.status) : ""}` }), e.text || ""))]));
   const open = ["doing", "review", "todo"].flatMap(rows), done = rows("done");
   taskBtn.textContent = `任務 ${open.length}`;
   const where = showAll || !scope ? "全部任務" : scope.label || scope.title;
   const head = el("div", { id: "taskhead" }, el("strong", { textContent: where }));
+  if (scope && !showAll) head.append(el("button", { textContent: adding ? "取消" : "新增", onclick: () => { adding = !adding; renderTasks(); if (adding) taskPanel.querySelector("form input")?.focus(); } }));
   if (scope) head.append(el("button", { textContent: showAll ? "只看選取的" : "看全部", onclick: () => { showAll = !showAll; renderTasks(); } }));
-  taskPanel.replaceChildren(head, ...(open.length ? open : [el("p", { textContent: "沒有未完成的任務" })]),
+  taskPanel.replaceChildren(head, ...(adding && scope && !showAll ? [addForm()] : []), ...(open.length ? open : [el("p", { textContent: "沒有未完成的任務" })]),
     ...(done.length ? [fold("done", "已完成", done.length, done)] : []));
 }
-async function loadTasks() {
+async function loadTasks(force) {
+  if (!force && typing()) return; // never redraw under someone's cursor
   try {
     const r = await fetch("/api/tasks");
     if (!r.ok) throw new Error(r.status);
     const text = await r.text();
-    if (text === lastTasks) return;
+    if (!force && (text === lastTasks || typing())) return;
     tasks = JSON.parse(text);
     lastTasks = text;
     renderTasks();
