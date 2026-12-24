@@ -7,6 +7,7 @@
 A self-hosted web viewer for 3D printing models. Browse the STL files in your own projects from a browser, with a task list shared between you and your AI agents.
 
 - View models: rotate, measure, cut sections, see assemblies, compare versions.
+- Mark points or draw lines on a model and save them as a task, so AI agents know what to change.
 - Get ready to print: see slicing info, download files, adjust dimensions on the page, record print results.
 - Model files are read-only. The page never changes your projects.
 
@@ -32,7 +33,7 @@ cp config.example.json config.json   # fill in your model folders and domain
 npm start                            # port 8795 by default; change it with MODELS_PORT
 ```
 
-`config.json` holds your local paths and domain. It is in `.gitignore`; do not commit it. The same goes for `tasks.jsonl`, `versions/` and `printlog/`.
+`config.json` holds your local paths and domain. It is in `.gitignore`; do not commit it. The same goes for `tasks.jsonl`, `versions/`, `printlog/` and `marks/`.
 
 ## Writes and downloads
 
@@ -53,6 +54,14 @@ npm start                            # port 8795 by default; change it with MODE
 - Only positions are synced. Shapes still come from the STL files, so export them again after changing a design.
 - The swatch box design has no assembly. The lid position follows the formula in `generate_swatch_box.py`, using the dimensions in `swatch_box.scad`. Keep the dimensions in the two files the same.
 
+## Marks for AI agents
+
+- Press 「標記」 (mark) and click the model, or switch to 「畫線」 (draw) to circle an area. Write what should be done and save it as a task. One task holds up to 12 marks. Marking also works on sections and assemblies, together or apart.
+- Each mark records the part, the position (in the model file's own coordinates, mm), the direction of the surface and the thickness, with a picture of the view, one for each angle.
+- AI agents read the positions and picture paths with `model-tasks show <number>`. On the page, 「在模型上看」 (show on the model) in a task returns to the angle, section and exploded state it was marked in. If the model has changed since, the page warns that positions may be off.
+- Unsaved marks survive switching models, but not reloading the page. You cannot mark a version comparison; the page returns to the current model first.
+- Data is in `marks/` (not in git). `MODELS_MARKS` changes the location, for tests.
+
 ## Adjusting dimensions
 
 - `tune.json` lists which numbers can be changed on which models, with their range, step and design variable. Current values are read from the design, so there is nothing else to maintain.
@@ -67,7 +76,7 @@ npm start                            # port 8795 by default; change it with MODE
 
 ## Shortcuts
 
-↑↓ change model, 1–5 views, 0 default view, M measure, S section, A explode, R refresh, / search. Double-click a part in an assembly to open it; double-click anywhere else to return to the default view.
+↑↓ change model, 1–5 views, 0 default view, M measure, N mark, S section, A explode, R refresh, / search. Double-click a part in an assembly to open it; double-click anywhere else to return to the default view.
 
 ## Which tasks are shown
 

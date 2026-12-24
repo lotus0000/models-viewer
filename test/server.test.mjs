@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readdir } from "node:fs/promises";
 import { get } from "node:http";
 import { after, before, test } from "node:test";
@@ -102,6 +103,31 @@ test("print records and tasks are saved, and a record can be deleted", async () 
   assert.equal((await fetch(`${s.url}/api/photo/${e.photos[0]}.jpg`)).status, 404);
   assert.equal((await post("/api/tasks", { title: "測試任務", project: "demo" })).status, 200);
   assert.equal((await (await fetch(s.url + "/api/tasks")).json()).at(-1).title, "測試任務");
+});
+test("marks are saved with their pictures as a task the AIs can read", async () => {
+  const m = await base(), shot = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(200)]).toString("base64");
+  const view = { eye: [50, -60, 40], target: [0, 0, 0], aspect: 1.5, apart: false, cut: { axis: 2, at: 0.5, flip: false } };
+  const mark = { id: m.id, v: m.v, piece: 0, at: [10, 12.5, 5], normal: [0, 0, 1], thick: 5, inside: false, line: null, shot: 0, view };
+  const good = { open: m.id, text: "1 太薄\n2 要加圓角", marks: [mark, { ...mark, line: [[1, 2, 5], [8, 2, 5], [8, 9, 5]], shot: 1 }], shots: [shot, shot] };
+  assert.equal((await post("/api/marks", good, { origin: "https://evil.example" })).status, 403);
+  for (const bad of [{ text: " " }, { marks: [] }, { marks: Array(13).fill(mark) }, { shots: ["bm90IGEgcGhvdG8="] }, { marks: [{ ...mark, id: "0".repeat(16) }] }, { marks: [{ ...mark, id: "__proto__" }] }, { marks: [null] },
+    { marks: [{ ...mark, at: [1, 2] }] }, { marks: [{ ...mark, at: [1, 2, "3"] }] }, { marks: [{ ...mark, shot: 2 }] }, { marks: [{ ...mark, view: null }] }, { marks: [{ ...mark, line: [[1]] }] }, { marks: [{ ...mark, v: "../x" }] }]) {
+    assert.equal((await post("/api/marks", { ...good, shots: [shot], ...bad })).status, 400, JSON.stringify(bad).slice(0, 80));
+  }
+  assert.deepEqual(await readdir(s.dir + "/marks").catch(() => []), []); // nothing refused is kept
+  const r = await post("/api/marks", good), { task } = await r.json();
+  assert.equal(r.status, 200);
+  const t = (await (await fetch(s.url + "/api/tasks")).json()).find((x) => x.id === task), id = t.log[0].marks;
+  assert.deepEqual([t.title, t.project, t.models, t.status], ["1 太薄", "demo", ["base"], "todo"]);
+  assert.equal((await fetch(`${s.url}/api/marks/${id}-2.jpg`)).headers.get("content-type"), "image/jpeg");
+  assert.equal((await fetch(`${s.url}/api/marks/${id}-3.jpg`)).status, 404);
+  assert.equal((await (await fetch(`${s.url}/api/marks/${id}.json`)).json()).marks[1].line.length, 3);
+  const tool = (...a) => execFileSync("/usr/bin/python3", [new URL("../model-tasks.py", import.meta.url).pathname, ...a], { encoding: "utf8", env: { ...process.env, MODEL_TASKS_FILE: s.dir + "/tasks.jsonl", MODELS_MARKS: s.dir + "/marks", MODELS_PRINTLOG: s.dir + "/printlog" } });
+  const said = tool("show", String(task));
+  assert.match(said, /1\. base \(10, 12\.5, 5\)，表面朝 \+Z，這裡厚 5，圖 1/);
+  assert.match(said, /2\. base 畫線圈出 X 1~8、Y 2~9、Z 5~5/);
+  assert.ok(said.includes(`圖 2: ${s.dir}/marks/${id}-2.jpg`));
+  assert.match(tool("list"), /有 2 個標記/);
 });
 test("sizes can be tried without changing the project", async () => {
   const get = async () => (await s.models()).models.find((m) => m.stem === "block");

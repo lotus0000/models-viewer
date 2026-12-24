@@ -11,6 +11,9 @@
 repeat it for several. The page shows a task only on those models, or on every model in
 the folder when no --model is given. `log` can also set --project and --model.
 
+The owner can mark places on a model. `show` then lists them, in the STL file's own
+coordinates (mm), with pictures. Open the pictures before you change anything.
+
 After changing or reviewing a model: log it on the matching task, or add one.
 Status: todo 待辦, doing 進行中, review 待 review, done 完成. A review that finds
 problems sets the task back to todo.
@@ -20,6 +23,7 @@ import argparse, datetime, fcntl, json, os, sys
 FILE = os.environ.get("MODEL_TASKS_FILE", os.path.expanduser("~/.config/models-viewer/tasks.jsonl"))
 NAMES = os.path.join(os.path.dirname(os.path.realpath(__file__)), "names.json")
 PRINTLOG = os.environ.get("MODELS_PRINTLOG", os.path.expanduser("~/.config/models-viewer/printlog"))
+MARKS = os.environ.get("MODELS_MARKS", os.path.expanduser("~/.config/models-viewer/marks"))
 RESULT = {"good": "合用", "adjust": "要調整", "failed": "失敗"}
 STATUS = ["todo", "doing", "review", "done"]
 
@@ -38,6 +42,22 @@ def show(t, full=False):
     print(f'{t["id"]}. [{t["status"]}] {t["title"]}' + (f'（{t["project"]}{"：" if t["models"] else ""}{"、".join(t["models"])}）' if t["project"] else ""))
     for e in t["log"] if full else t["log"][-1:]:
         print(f'   {e["at"][:16]} {e["by"]} {e["type"]}{" → " + e["status"] if e.get("status") else ""}: {e.get("text") or "-"}')
+        if e.get("marks"): marks(e["marks"], full)
+
+def marks(id, full):
+    """The places the owner marked on the model, and the pictures of them."""
+    try: doc = json.load(open(os.path.join(MARKS, id + ".json"), encoding="utf-8"))
+    except FileNotFoundError: return print("      標記的檔案不見了")
+    if not full: return print(f'      有 {len(doc["marks"])} 個標記，用 model-tasks show 看位置和圖片')
+    print("      標記（座標是模型檔自己的，單位 mm）：")
+    for i, m in enumerate(doc["marks"], 1):
+        axis = max(range(3), key=lambda k: abs(m["normal"][k]))
+        where = "在剖面上" if m["inside"] else "表面朝 " + ("+" if m["normal"][axis] > 0 else "-") + "XYZ"[axis]
+        spot = f'({", ".join(f"{n:g}" for n in m["at"])})'
+        if m.get("line"):
+            spot = "畫線圈出 " + "、".join(f'{"XYZ"[k]} {min(p[k] for p in m["line"]):g}~{max(p[k] for p in m["line"]):g}' for k in range(3)) + f"，起點 {spot}"
+        print(f'      {i}. {m["part"]} {spot}，{where}' + (f'，這裡厚 {m["thick"]:g}' if m["thick"] else "") + f'，圖 {m["shot"] + 1}')
+    for i, f in enumerate(doc["shots"], 1): print(f"      圖 {i}: {os.path.join(MARKS, f)}")
 
 def prints(model="", problems=False):
     """The owner's print results. With problems, only models whose latest print was not good."""
@@ -62,7 +82,7 @@ def main():
     a.add_argument("--text", default=""); l.add_argument("--text", required=True)
     for c in (a, l):
         c.add_argument("--by", required=True); c.add_argument("--project", default=""); c.add_argument("--model", action="append", default=[]); c.add_argument("--status", choices=STATUS)
-        c.add_argument("--at", help=argparse.SUPPRESS)
+        c.add_argument("--at", help=argparse.SUPPRESS); c.add_argument("--marks", help=argparse.SUPPRESS)
     o = p.parse_args()
     if o.cmd == "prints": return prints(o.model)
     with open(FILE, "a+", encoding="utf-8") as f:
@@ -79,6 +99,7 @@ def main():
              "at": o.at or datetime.datetime.now().astimezone().isoformat(timespec="seconds"), "text": o.text}
         if o.cmd == "add": e.update(title=o.title.strip(), status=o.status or "todo")
         elif o.status: e["status"] = o.status
+        if o.marks: e["marks"] = o.marks
         if o.project: e["project"] = o.project
         if o.model: e["models"] = [m.removesuffix(".stl") for m in o.model]
         project = o.project or tasks.get(e["task"], {}).get("project", "")

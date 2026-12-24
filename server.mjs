@@ -420,12 +420,16 @@ const saveLog = () => (saving = saving.catch(() => {}).then(async () => {
   await writeFile(file + ".new", JSON.stringify(printlog, null, 1));
   await rename(file + ".new", file);
 }));
+function jpegs(given) {
+  const photos = given.map((p) => Buffer.from(String(p), "base64"));
+  return photos.some((p) => p.length < 100 || p.readUIntBE(0, 3) !== 0xffd8ff) ? null : photos;
+}
 async function addPrint(hit, body) {
   const text = String(body.text ?? "").trim().slice(0, 4000), given = Array.isArray(body.photos) ? body.photos : [];
   if (!RESULTS.has(body.result)) return "請選結果";
   if (given.length > 4) return "一次最多 4 張照片";
-  const photos = given.map((p) => Buffer.from(String(p), "base64"));
-  if (photos.some((p) => p.length < 100 || p.readUIntBE(0, 3) !== 0xffd8ff)) return "照片格式不正確";
+  const photos = jpegs(given);
+  if (!photos) return "照片格式不正確";
   const names = photos.map(() => randomBytes(16).toString("hex"));
   await mkdir(PRINTLOG, { recursive: true });
   await Promise.all(photos.map((p, i) => writeFile(path.join(PRINTLOG, names[i] + ".jpg"), p)));
@@ -442,7 +446,7 @@ async function removePrint(hit, id) {
   return null;
 }
 // Task changes from the page. Goes through model-tasks.py so its file lock covers the AIs too.
-async function writeTask(id, body) {
+async function writeTask(id, body, marks) {
   const text = String(body.text ?? "").trim().slice(0, 4000);
   const args = [path.join(PUBLIC, "..", "model-tasks.py")];
   if (id) {
@@ -454,12 +458,49 @@ async function writeTask(id, body) {
     const title = String(body.title ?? "").trim().slice(0, 200);
     if (!title) return "請輸入標題";
     args.push("add", `--text=${text}`, `--project=${String(body.project ?? "").slice(0, 100)}`);
-    if (body.model) args.push(`--model=${String(body.model).slice(0, 200)}`);
+    for (const m of [body.model ?? []].flat()) if (m) args.push(`--model=${String(m).slice(0, 200)}`);
+    if (marks) args.push(`--marks=${marks}`);
     args.push("--by=主人", "--", title);
   }
   if (id) args.push("--by=主人");
-  await run(python, args, { timeout: 10000 });
-  return null;
+  const { stdout } = await run(python, args, { timeout: 10000 });
+  return { task: Number(stdout.match(/task (\d+)/)?.[1]) };
+}
+// Marks drawn on a model: one file with the places, a picture for each view, and a task that points at them.
+const MARKS = process.env.MODELS_MARKS || path.join(PUBLIC, "..", "marks");
+async function addMarks(body) {
+  const text = String(body.text ?? "").trim().slice(0, 4000), given = Array.isArray(body.marks) ? body.marks : [], shots = Array.isArray(body.shots) ? body.shots : [];
+  if (!text) return "請寫一句要做什麼";
+  if (!given.length || given.length > 12 || !shots.length || shots.length > given.length) return "標記要有 1 到 12 個";
+  const photos = jpegs(shots);
+  if (!photos) return "圖片格式不正確";
+  const place = (a) => Array.isArray(a) && a.length === 3 && a.every((n) => typeof n === "number" && Math.abs(n) < 1e6);
+  const whole = (n, end) => Number.isInteger(n) && n >= 0 && n < end;
+  if (given.some((m) => !index.has(m?.id) && !pictures.has(m?.id))) await scan();
+  const marks = [], models = new Set();
+  let project;
+  for (const m of given) {
+    const hit = index.get(m?.id) || pictures.get(m?.id), v = m?.view, c = v?.cut;
+    if (!hit) return "找不到這個模型，請按「更新」";
+    if (!place(m.at) || !place(m.normal) || !place([m.thick, 0, 0]) || !/^[0-9a-f]{32}$/.test(m.v) || !whole(m.piece, 10000) || !whole(m.shot, shots.length)
+      || (m.line && !(Array.isArray(m.line) && m.line.length <= 100 && m.line.every(place)))
+      || !place(v?.eye) || !place(v.target) || !(v.aspect > 0 && v.aspect < 100) || (c && !(whole(c.axis, 3) && c.at >= 0 && c.at <= 1))) return "標記格式不正確";
+    project ??= hit.info.title;
+    if (hit.info.stem) models.add(hit.info.stem);
+    marks.push({ id: m.id, part: hit.info.stem || hit.info.label, file: hit.info.file, v: m.v, piece: m.piece, at: m.at, normal: m.normal, thick: m.thick, inside: Boolean(m.inside), line: m.line || null, shot: m.shot,
+      view: { eye: v.eye, target: v.target, aspect: v.aspect, apart: Boolean(v.apart), cut: c ? { axis: c.axis, at: c.at, flip: Boolean(c.flip) } : null } });
+  }
+  const id = randomBytes(8).toString("hex"), files = photos.map((_, i) => `${id}-${i + 1}.jpg`), [first] = text.split("\n");
+  await mkdir(MARKS, { recursive: true });
+  try {
+    await Promise.all(photos.map((p, i) => writeFile(path.join(MARKS, files[i]), p)));
+    await writeFile(path.join(MARKS, id + ".json"), JSON.stringify({ open: /^[\w-]{1,64}$/.test(body.open) ? body.open : marks[0].id, text, shots: files, marks }));
+    const title = first.length > 60 ? first.slice(0, 60) + "…" : first;
+    return await writeTask(null, { title, text: title === text ? "" : text, project, model: [...models] }, id);
+  } catch (e) {
+    await Promise.all([...files, id + ".json"].map((f) => unlink(path.join(MARKS, f)).catch(() => {})));
+    throw e;
+  }
 }
 
 http.createServer(async (req, res) => {
@@ -472,18 +513,19 @@ http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://x");
     const write = url.pathname.match(/^\/api\/tasks(?:\/(\d{1,9}))?$/);
     const print = url.pathname.match(/^\/api\/prints\/([0-9a-f]{16})(?:\/([0-9a-f]{16})\/delete)?$/);
-    if (req.method === "POST" && (write || print)) {
+    const mark = url.pathname === "/api/marks";
+    if (req.method === "POST" && (write || print || mark)) {
       // Only this page may write: other sites can't set this Origin or send JSON without a preflight.
       if (!ORIGINS.has(req.headers.origin) || !/^application\/json\b/.test(req.headers["content-type"] || "")) {
         return send(403, "text/plain", "forbidden");
       }
       let body;
-      try { body = await readBody(req, print ? 12e6 : undefined); } catch { return send(400, "text/plain; charset=utf-8", "內容格式不正確或太長"); }
+      try { body = await readBody(req, print || mark ? 12e6 : undefined); } catch { return send(400, "text/plain; charset=utf-8", "內容格式不正確或太長"); }
       if (!body || typeof body !== "object") return send(400, "text/plain; charset=utf-8", "內容格式不正確");
       const hit = print && (index.get(print[1]) || pictures.get(print[1]));
       if (print && !hit) return send(404, "text/plain; charset=utf-8", "找不到這個模型，請重新整理");
-      const problem = await (write ? writeTask(write[1], body) : print[2] ? removePrint(hit, print[2]) : addPrint(hit, body));
-      return problem ? send(400, "text/plain; charset=utf-8", problem) : send(200, "application/json", "{}");
+      const result = await (mark ? addMarks(body) : write ? writeTask(write[1], body) : print[2] ? removePrint(hit, print[2]) : addPrint(hit, body));
+      return typeof result === "string" ? send(400, "text/plain; charset=utf-8", result) : send(200, "application/json", JSON.stringify(result || {}));
     }
     if (req.method !== "GET" && req.method !== "HEAD") return send(405, "text/plain", "not allowed");
     if (url.pathname === "/api/models") {
@@ -492,11 +534,11 @@ http.createServer(async (req, res) => {
       const body = JSON.stringify({ models: list, layouts: [...layouts.values()].map(({ tag, failed, ...x }) => x) });
       return await sendCached(req, res, "application/json", "models", body, async () => body);
     }
-    const photo = url.pathname.match(/^\/api\/photo\/([0-9a-f]{32})\.jpg$/)?.[1];
-    if (photo) {
-      const file = path.join(PRINTLOG, photo + ".jpg"), s = await stat(file).catch(() => null);
+    const photo = url.pathname.match(/^\/api\/photo\/([0-9a-f]{32}\.jpg)$/)?.[1], marked = url.pathname.match(/^\/api\/marks\/([0-9a-f]{16}(?:-\d{1,2}\.jpg|\.json))$/)?.[1];
+    if (photo || marked) {
+      const file = photo ? path.join(PRINTLOG, photo) : path.join(MARKS, marked), s = await stat(file).catch(() => null);
       if (!s) return send(404, "text/plain", "not found");
-      res.writeHead(200, { "content-type": "image/jpeg", "content-length": s.size, "cache-control": FOREVER });
+      res.writeHead(200, { "content-type": file.endsWith(".json") ? "application/json" : "image/jpeg", "content-length": s.size, "cache-control": FOREVER });
       return createReadStream(file).on("error", () => res.destroy()).pipe(res);
     }
     if (url.pathname === "/api/tasks") {
@@ -506,7 +548,7 @@ http.createServer(async (req, res) => {
         let e; try { e = JSON.parse(line); } catch { continue; }
         const t = tasks.get(e.task) || { id: e.task, title: "", project: "", models: [], status: "todo", log: [] };
         for (const k of ["title", "project", "models", "status"]) if (e[k]) t[k] = e[k];
-        t.log.push({ by: e.by, type: e.type, at: e.at, text: e.text, status: e.status });
+        t.log.push({ by: e.by, type: e.type, at: e.at, text: e.text, status: e.status, marks: e.marks });
         tasks.set(e.task, t);
       }
       const body = JSON.stringify([...tasks.values()]);

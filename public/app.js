@@ -19,7 +19,7 @@ camera.add(lamp);
 const controls = new THREE.OrbitControls(camera, renderer.domElement);
 // Many changes in one frame cost one drawing.
 let due = 0;
-const drawNow = () => { cancelAnimationFrame(due); due = 0; renderer.render(scene, camera); };
+const drawNow = () => { cancelAnimationFrame(due); due = 0; renderer.render(scene, camera); paintMarks(); };
 const draw = () => { due ||= requestAnimationFrame(drawNow); };
 controls.addEventListener("change", draw);
 new ResizeObserver(() => {
@@ -256,16 +256,16 @@ function dispose(group) {
 }
 
 const apartBtn = $("#apart");
-apartBtn.onclick = () => {
-  if (!shown) return;
-  const apart = apartBtn.getAttribute("aria-pressed") !== "true";
+const isApart = () => apartBtn.getAttribute("aria-pressed") === "true";
+apartBtn.onclick = () => { if (shown) setApart(!isApart()); };
+function setApart(apart) {
   apartBtn.setAttribute("aria-pressed", apart);
   arrange(shown, apart);
   radius = shown.userData.radius;
   clearPoints();
   applyCut();
   fit(camera.position.clone());
-};
+}
 
 // Clicking (not dragging) a part of an assembly shows which one it is.
 let picked = null, pressed = null;
@@ -278,17 +278,26 @@ function choose(x) {
   for (const b of info.querySelectorAll("[data-id]")) b.setAttribute("aria-current", b.dataset.id === x?.userData.model.id);
   draw();
 }
-renderer.domElement.addEventListener("pointerdown", (e) => { pressed = e.isPrimary ? [e.clientX, e.clientY] : null; });
+renderer.domElement.addEventListener("pointerdown", (e) => {
+  pressed = e.isPrimary ? [e.clientX, e.clientY] : null;
+  if (!marking || !tracing) return;
+  stroke = e.isPrimary && e.button === 0 ? startStroke(e) : null; // a second finger moves the view instead
+  draw();
+});
+renderer.domElement.addEventListener("pointermove", (e) => { if (stroke && e.isPrimary) growStroke(e); });
+renderer.domElement.addEventListener("pointercancel", () => { stroke = null; draw(); });
 renderer.domElement.addEventListener("pointerup", (e) => {
+  if (stroke && e.isPrimary) return endStroke();
   if (!pressed || !shown || Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) > 5) return;
   if (measuring) return addPoint(probe(e));
+  if (marking) return e.button === 0 && !tracing ? addMark(under(e)) : undefined;
   if (shown.userData.assembly) choose(probe(e)?.mesh || null);
 });
 
 // Double click: a part of an assembly opens, anything else puts the view back.
 const resetView = () => { if (shown) view(firstView(openModel)); };
 renderer.domElement.addEventListener("dblclick", (e) => {
-  if (measuring || !shown) return;
+  if (measuring || marking || !shown) return;
   const part = shown.userData.assembly && probe(e)?.mesh;
   if (part) open(part.userData.model); else resetView();
 });
@@ -381,6 +390,7 @@ function setMeasuring(on) {
   measuring = on;
   $("#measure").setAttribute("aria-pressed", on);
   main.classList.toggle("measuring", on);
+  if (on && marking) setMarking(false);
   if (on && picked) choose(null);
   if (on) makeRoom();
   clearPoints();
@@ -389,7 +399,7 @@ $("#measure").onclick = () => setMeasuring(!measuring);
 addEventListener("keydown", (e) => { if (e.key === "Escape" && measuring) setMeasuring(false); });
 
 // What is under the pointer, as the eye sees it: hidden parts and the removed side don't count.
-function probe(e) {
+function under(e) {
   const r = renderer.domElement.getBoundingClientRect(), caster = new THREE.Raycaster();
   caster.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), camera);
   const hit = caster.intersectObjects(solids(), true).find((h) => h.object.visible && (!cut.on || plane.distanceToPoint(h.point) > -1e-4));
@@ -398,19 +408,24 @@ function probe(e) {
   const mesh = onCut ? hit.object.parent : hit.object;
   const point = onCut ? caster.ray.intersectPlane(plane, new THREE.Vector3()) : hit.point;
   if (!point) return null;
-  let thick = 0;
-  if (!onCut) {
-    const inward = hit.face.normal.clone().transformDirection(mesh.matrixWorld).negate();
-    if (inward.dot(caster.ray.direction) > 0) {
-      const through = new THREE.Raycaster(hit.point.clone().addScaledVector(inward, 0.001), inward);
-      thick = through.intersectObject(mesh, true).find((h) => h.distance > 0.005)?.distance || 0;
-      if (thick) thick += 0.001;
-    }
-  }
+  const normal = onCut ? plane.normal.clone().negate() : hit.face.normal.clone().transformDirection(mesh.matrixWorld);
+  return { mesh, point, normal, onCut, face: hit.face, ray: caster.ray, r };
+}
+function thickness({ mesh, point, normal, onCut, ray }) {
+  const inward = normal.clone().negate();
+  if (onCut || inward.dot(ray.direction) <= 0) return 0;
+  const through = new THREE.Raycaster(point.clone().addScaledVector(inward, 0.001), inward);
+  const thick = through.intersectObject(mesh, true).find((h) => h.distance > 0.005)?.distance || 0;
+  return thick && thick + 0.001;
+}
+function probe(e) {
+  const u = under(e);
+  if (!u) return null;
+  const { mesh, point, onCut, face, r } = u, thick = thickness(u);
   const pixels = (p) => { const s = p.clone().project(camera); return Math.hypot(((s.x + 1) / 2) * r.width + r.left - e.clientX, ((1 - s.y) / 2) * r.height + r.top - e.clientY); };
   let best = null, near = 12;
   const offer = (p, limit = near) => { const d = pixels(p); if (d < Math.min(near, limit)) { near = d; best = p.clone(); } };
-  if (!onCut) for (const i of [hit.face.a, hit.face.b, hit.face.c]) {
+  if (!onCut) for (const i of [face.a, face.b, face.c]) {
     const p = mesh.getVertexPosition(i, new THREE.Vector3()).applyMatrix4(mesh.matrixWorld);
     if (!cut.on || plane.distanceToPoint(p) > -1e-4) offer(p);
   }
@@ -435,6 +450,8 @@ function put(group) {
   }
   clearPoints();
   applyCut();
+  stroke = null;
+  if (marking && (!group || group.userData.compared)) setMarking(false); else showMarks();
 }
 
 // Compare with an earlier version: green is surface only the current one has, red is surface it lost.
@@ -474,6 +491,8 @@ async function compare(m, v, out, words = WORDS) {
       el("button", { type: "button", value, textContent: words.names[i], onclick: () => { show(value); clearPoints(); applyCut(); } }));
     show("diff");
     arrange(group, false);
+    Object.assign(group.userData, { model: m, compared: true });
+    stopSeeing();
     put(group);
     fit(camera.position.clone());
     const va = volume(a) / 1000, vb = volume(b) / 1000, change = area(added.changed) + area(lost.changed);
@@ -572,7 +591,8 @@ async function open(m) {
     const group = await build(m); // the previous model stays on screen until this one is ready
     if (mine !== token) return dispose(group);
     openSize = group.userData.size;
-    group.userData.assembly = Boolean(m.parts);
+    Object.assign(group.userData, { assembly: Boolean(m.parts), model: m });
+    stopSeeing();
     put(group);
     apartBtn.hidden = !m.parts;
     showInfo(m);
@@ -800,12 +820,13 @@ async function shrink(file) {
   pen.drawImage(image, 0, 0, c.width, c.height);
   return c.toDataURL("image/jpeg", 0.82).split(",")[1];
 }
-async function sendPrint(url, body) {
+async function post(url, body) {
   const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
     .catch(() => { throw new Error("連線失敗，登入可能已過期，請重新整理"); });
   if (!r.ok) throw new Error(r.status < 500 ? await r.text() : "伺服器錯誤");
-  await refresh();
+  return r.json();
 }
+async function sendPrint(url, body) { await post(url, body); await refresh(); }
 function openPrints(m) {
   printsOf = m.id;
   const out = el("output"), button = el("button", { textContent: "儲存" });
@@ -866,7 +887,7 @@ function renderTasks() {
   const mine = tasks.filter(inScope);
   const rows = (s) => mine.filter((t) => t.status === s).sort((a, b) => Date.parse(last(b).at) - Date.parse(last(a).at)).map((t) =>
     fold(t.id, t.title, STATUS[t.status], [replyForm(t), ...[...t.log].reverse().map((e) =>
-      el("p", {}, el("small", { textContent: `${e.by} · ${TYPES[e.type] || e.type} · ${when(e.at)}${e.status ? " · → " + (STATUS[e.status] || e.status) : ""}` }), e.text || ""))]));
+      el("p", {}, el("small", { textContent: `${e.by} · ${TYPES[e.type] || e.type} · ${when(e.at)}${e.status ? " · → " + (STATUS[e.status] || e.status) : ""}` }), e.text || "", ...(e.marks ? [markLinks(e.marks)] : [])))]));
   const open = ["doing", "review", "todo"].flatMap(rows), done = rows("done");
   taskBtn.textContent = `任務 ${open.length}`;
   const where = showAll || !scope ? "全部任務" : scope.label || scope.title;
@@ -891,11 +912,216 @@ async function loadTasks(force) {
     lastTasks = "";
   }
 }
-taskBtn.onclick = () => {
-  taskPanel.hidden = !taskPanel.hidden;
-  taskBtn.setAttribute("aria-expanded", !taskPanel.hidden);
-  if (!taskPanel.hidden) loadTasks();
+function openTasks(on) {
+  taskPanel.hidden = !on;
+  taskBtn.setAttribute("aria-expanded", on);
+  if (on) loadTasks();
+}
+taskBtn.onclick = () => openTasks(taskPanel.hidden);
+
+// Marks: numbered points and lines on the model, saved as a task so the AIs see where to look.
+// Places are in the model file's own coordinates (mm), so they stay put when it is cut or taken apart.
+const MOST_MARKS = 12, INK = "#e6197f";
+let marking = false, tracing = false, stroke = null, seeing = null;
+const markDrafts = new Map(); // unsaved marks survive a look at another model
+const overlay = el("canvas", { id: "overlay" }), ink = overlay.getContext("2d");
+renderer.domElement.after(overlay);
+const marker = $("#marker"), markText = $("#marktext"), markBtn = $("#mark");
+function draft() {
+  const m = shown.userData.model, had = markDrafts.get(m.id);
+  if (had?.v === m.v) return had;
+  const fresh = { v: m.v, marks: [], text: had?.text || "" };
+  markDrafts.set(m.id, fresh);
+  return fresh;
+}
+const hundredths = (v) => v.toArray().map((n) => Math.round(n * 100) / 100);
+const onFile = (u) => hundredths(u.mesh.worldToLocal(u.point.clone()));
+const viewNow = () => ({ eye: hundredths(camera.position), target: hundredths(controls.target), aspect: Math.round(camera.aspect * 100) / 100, apart: isApart(),
+  cut: cut.on ? { axis: cut.axis, at: cut.at, flip: cut.flip } : null });
+function addMark(u, line) {
+  if (!u) return;
+  const d = draft();
+  if (d.marks.length >= MOST_MARKS) { $("#markhint").textContent = `最多 ${MOST_MARKS} 個標記，請先存成任務`; return draw(); }
+  const { id, v } = u.mesh.userData.model;
+  const mark = { id, v, piece: shown.children.indexOf(u.mesh), at: onFile(u), normal: hundredths(u.normal.clone().transformDirection(u.mesh.matrixWorld.clone().invert())),
+    thick: Math.round(thickness(u) * 100) / 100, inside: u.onCut, line: line || null, view: viewNow() };
+  d.marks.push(mark);
+  mark.shot = shoot(d.marks);
+  showMarks();
+}
+function startStroke(e) {
+  const u = under(e);
+  return u && { u, at: [e.clientX, e.clientY], gap: 6, line: [onFile(u)] };
+}
+function growStroke(e) {
+  if (Math.hypot(e.clientX - stroke.at[0], e.clientY - stroke.at[1]) < stroke.gap) return;
+  const u = under(e);
+  if (u?.mesh !== stroke.u.mesh) return;
+  stroke.at = [e.clientX, e.clientY];
+  stroke.line.push(onFile(u));
+  if (stroke.line.length > 100) { stroke.line = stroke.line.filter((_, i) => i % 2 === 0); stroke.gap *= 2; }
+  draw();
+}
+function endStroke() {
+  const { u, line } = stroke;
+  stroke = null;
+  addMark(u, line.length > 2 ? line : null); // a tap is a point
+}
+const pieceOf = (m) => {
+  const own = (x) => x?.userData.model?.id === m.id;
+  return own(shown.children[m.piece]) ? shown.children[m.piece] : shown.children.find(own);
 };
+function inkMarks(pen, marks, w, h, scale) {
+  const on = (mesh, p) => { const s = mesh.localToWorld(new THREE.Vector3(...p)).project(camera); return [((s.x + 1) / 2) * w, ((1 - s.y) / 2) * h]; };
+  marks.forEach((m, i) => {
+    const mesh = pieceOf(m);
+    if (!mesh) return;
+    const [x, y] = on(mesh, m.at), toEye = camera.position.clone().sub(mesh.localToWorld(new THREE.Vector3(...m.at)));
+    pen.globalAlpha = !m.normal || new THREE.Vector3(...m.normal).transformDirection(mesh.matrixWorld).dot(toEye) > 0 ? 1 : 0.35; // faint on the far side
+    pen.lineCap = pen.lineJoin = "round";
+    // The number sits beside the spot, so it does not cover it.
+    const bx = x + (x > w - 40 * scale ? -20 : 20) * scale, by = y + (y < 40 * scale ? 20 : -20) * scale;
+    for (const [style, wide] of [["#fff", 6], [INK, 3]]) {
+      pen.strokeStyle = style;
+      pen.lineWidth = wide * scale;
+      pen.beginPath();
+      if (m.line) m.line.forEach((p, k) => pen[k ? "lineTo" : "moveTo"](...on(mesh, p)));
+      pen.moveTo(x, y);
+      pen.lineTo(bx, by);
+      pen.stroke();
+    }
+    const dot = (cx, cy, r) => { pen.beginPath(); pen.arc(cx, cy, r * scale, 0, 7); pen.fillStyle = INK; pen.fill(); pen.lineWidth = 1.5 * scale; pen.strokeStyle = "#fff"; pen.stroke(); };
+    dot(x, y, 4);
+    dot(bx, by, 11);
+    pen.fillStyle = "#fff";
+    pen.font = `600 ${13 * scale}px -apple-system, sans-serif`;
+    pen.textAlign = "center";
+    pen.textBaseline = "middle";
+    pen.fillText(i + 1, bx, by + scale / 2);
+  });
+  pen.globalAlpha = 1;
+}
+function paintMarks() {
+  const { width, height } = renderer.domElement;
+  if (overlay.width !== width || overlay.height !== height) Object.assign(overlay, { width, height }); else ink.clearRect(0, 0, width, height);
+  if (!shown) return;
+  const marks = seeing ? seeing.marks : marking ? draft().marks : [];
+  const now = stroke ? [{ ...stroke.u.mesh.userData.model, piece: shown.children.indexOf(stroke.u.mesh), at: stroke.line[0], line: stroke.line }] : [];
+  inkMarks(ink, [...marks, ...now], width, height, renderer.getPixelRatio());
+}
+// What the owner sees, with the marks, as a small picture for the AIs.
+function shoot(marks) {
+  drawNow();
+  const from = renderer.domElement, scale = Math.min(1, 1400 / Math.max(from.width, from.height));
+  const c = el("canvas", { width: Math.round(from.width * scale), height: Math.round(from.height * scale) }), pen = c.getContext("2d");
+  pen.drawImage(from, 0, 0, c.width, c.height);
+  inkMarks(pen, marks, c.width, c.height, renderer.getPixelRatio() * scale);
+  return c.toDataURL("image/jpeg", 0.85).split(",")[1];
+}
+function showMarks() {
+  const n = (shown && markDrafts.get(shown.userData.model.id)?.marks.length) || 0;
+  markBtn.textContent = n && !marking ? `標記（${n}）` : "標記";
+  markBtn.setAttribute("aria-pressed", marking);
+  marker.hidden = !marking;
+  main.classList.toggle("marking", marking);
+  controls.enableRotate = !(marking && tracing);
+  $("#markpoint").setAttribute("aria-pressed", !tracing);
+  $("#markline").setAttribute("aria-pressed", tracing);
+  if (marking) {
+    const d = draft();
+    if (markText.value !== d.text) markText.value = d.text;
+    $("#markundo").disabled = $("#marksave").disabled = !d.marks.length;
+    $("#markhint").textContent = d.marks.length ? `${d.marks.length} 個標記` : tracing ? "拖曳圈出要改的地方" : "點要改的地方";
+    marker.querySelector("output").textContent = "";
+  }
+  draw();
+}
+function setMarking(on) {
+  if (on && !shown) return;
+  if (on && shown.userData.compared) return open(openModel).then(() => { if (shown && !shown.userData.compared) setMarking(true); }); // mark the real model, not a comparison
+  if (on && measuring) setMeasuring(false);
+  marking = on;
+  stroke = null;
+  if (on) {
+    if (picked) choose(null);
+    stopSeeing();
+    makeRoom();
+    if (innerWidth <= 700) openTasks(false);
+  }
+  showMarks();
+}
+markBtn.onclick = () => setMarking(!marking);
+$("#markpoint").onclick = () => { tracing = false; showMarks(); };
+$("#markline").onclick = () => { tracing = true; showMarks(); };
+$("#markundo").onclick = () => { draft().marks.pop(); showMarks(); };
+markText.oninput = () => { draft().text = markText.value; };
+addEventListener("keydown", (e) => { if (e.key === "Escape" && marking) setMarking(false); });
+marker.onsubmit = async (e) => {
+  e.preventDefault();
+  const m = shown.userData.model, d = draft(), views = d.marks.map((x) => JSON.stringify(x.view)), shots = [], used = new Map();
+  // One picture for each view: the last one taken there, which has all its marks.
+  const marks = d.marks.map(({ shot, ...x }, i) => {
+    const last = views.lastIndexOf(views[i]);
+    if (!used.has(last)) used.set(last, shots.push(d.marks[last].shot) - 1);
+    return { ...x, shot: used.get(last) };
+  });
+  const save = $("#marksave"), out = marker.querySelector("output");
+  if (!marks.length || save.disabled) return;
+  save.disabled = true;
+  save.textContent = "儲存中…";
+  out.textContent = "";
+  try {
+    const { task } = await post("/api/marks", { open: m.id, text: d.text, marks, shots });
+    if (markDrafts.get(m.id) === d) markDrafts.delete(m.id);
+    if (shown?.userData.model.id === m.id) setMarking(false);
+    await loadTasks(true);
+    notice.replaceChildren("已存成任務，AI 看得到標記和圖片", el("button", { textContent: "看任務", onclick: () => { notice.hidden = true; opened.add(task); openTasks(true); renderTasks(); } }));
+    notice.hidden = false;
+  } catch (err) {
+    save.disabled = false;
+    out.textContent = `沒有儲存：${err.message}`;
+  }
+  save.textContent = "存成任務";
+};
+// Saved marks, from the task list.
+function markLinks(id) {
+  const src = `/api/marks/${id}-1.jpg`;
+  return el("span", { className: "marked" }, el("a", { href: src, target: "_blank" }, el("img", { src, alt: "標記的圖片", loading: "lazy" })),
+    el("button", { type: "button", textContent: "在模型上看", onclick: (e) => seeMarks(id).catch((err) => { e.target.textContent = err instanceof TypeError ? "連線失敗，請重新整理" : err.message; }) }));
+}
+async function seeMarks(id) {
+  const r = await fetch(`/api/marks/${id}.json`);
+  if (!r.ok) throw new Error("找不到這份標記");
+  const doc = await r.json(), m = models.find((x) => x.id === doc.open);
+  if (!m) throw new Error("這個模型已移除或搬走");
+  const now = shown?.userData;
+  if (now?.model.id !== m.id || now.model.v !== m.v || now.compared || current !== m.id) await open(m);
+  if (current !== m.id || shown?.userData.model.id !== m.id) return; // something else was opened meanwhile
+  if (marking) setMarking(false);
+  if (measuring) setMeasuring(false);
+  if (picked) choose(null);
+  seeing = doc;
+  makeRoom();
+  if (innerWidth <= 700) openTasks(false);
+  const old = doc.marks.some((x) => models.find((y) => y.id === x.id)?.v !== x.v);
+  $("#seeing").replaceChildren(el("span", { textContent: doc.text }), ...(old ? [el("small", { className: "warn", textContent: "模型已更新，位置可能不準" })] : []),
+    el("div", {}, ...doc.marks.map((x, i) => el("button", { textContent: i + 1, title: `看標記 ${i + 1}`, onclick: () => lookAt(x.view) })), el("button", { textContent: "關閉", onclick: stopSeeing })));
+  $("#seeing").hidden = false;
+  lookAt(doc.marks[0].view);
+}
+function stopSeeing() { seeing = null; $("#seeing").hidden = true; draw(); }
+function lookAt(v) {
+  if (!apartBtn.hidden && v.apart !== isApart()) setApart(v.apart);
+  changeCut({ on: Boolean(v.cut), ...v.cut });
+  $("#cutat").value = cut.at * 1000;
+  // A narrower window than the one it was marked in stands further back.
+  const fov = THREE.MathUtils.degToRad(camera.fov) / 2, half = (aspect) => Math.min(fov, Math.atan(Math.tan(fov) * aspect));
+  controls.target.set(...v.target);
+  camera.position.set(...v.eye).sub(controls.target).multiplyScalar(Math.max(1, Math.sin(half(v.aspect)) / Math.sin(half(camera.aspect)))).add(controls.target);
+  controls.update();
+  camera.updateMatrixWorld();
+  draw();
+}
 loadTasks();
 clearPoints();
 
@@ -966,7 +1192,7 @@ function step(by) {
   if (next) { next.click(); next.scrollIntoView({ block: "nearest" }); }
 }
 const press = (id) => () => { const b = $(id); if (!b.hidden) b.click(); };
-const KEYS = { ArrowDown: () => step(1), ArrowUp: () => step(-1), "/": () => q.focus(), 0: resetView, m: press("#measure"), s: press("#section"), a: press("#apart"), r: press("#refresh"),
+const KEYS = { ArrowDown: () => step(1), ArrowUp: () => step(-1), "/": () => q.focus(), 0: resetView, m: press("#measure"), n: press("#mark"), s: press("#section"), a: press("#apart"), r: press("#refresh"),
   ...Object.fromEntries(["iso", "top", "bottom", "front", "side"].map((v, i) => [i + 1, () => { if (shown) view(v); }])) };
 addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || printsBox.open) return;

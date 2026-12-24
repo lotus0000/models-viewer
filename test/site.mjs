@@ -39,7 +39,7 @@ export async function site() {
   let log = "";
   const start = async () => {
     const p = spawn(process.execPath, [path.join(import.meta.dirname, "..", "server.mjs")], { env: { ...process.env, MODELS_PORT: port, MODELS_CONFIG: path.join(dir, "config.json"),
-      MODELS_LAYOUTS: path.join(dir, "layouts"), MODELS_TUNE: path.join(dir, "tune.json"), MODELS_VERSIONS: path.join(dir, "versions"), MODELS_PRINTLOG: path.join(dir, "printlog"), MODEL_TASKS_FILE: path.join(dir, "tasks.jsonl") } });
+      MODELS_LAYOUTS: path.join(dir, "layouts"), MODELS_TUNE: path.join(dir, "tune.json"), MODELS_VERSIONS: path.join(dir, "versions"), MODELS_PRINTLOG: path.join(dir, "printlog"), MODELS_MARKS: path.join(dir, "marks"), MODEL_TASKS_FILE: path.join(dir, "tasks.jsonl") } });
     for (const s of [p.stdout, p.stderr]) s.on("data", (d) => { log += d; });
     for (let i = 0; !log.includes("listening"); i++) { if (i > 100) throw new Error("server did not start: " + log); await new Promise((r) => setTimeout(r, 100)); }
     return p;

@@ -93,6 +93,61 @@ test("measuring two points gives a distance", { skip }, async () => {
   assert.match(await text("#readout"), /距離 \d\.\d+ cm/);
   await page.click("#measure");
 });
+test("marks on the model become a task that shows them again", { skip }, async () => {
+  await choose("base");
+  await shows("高 0.50 cm");
+  await page.keyboard.press("2"); // from above
+  await page.keyboard.press("n");
+  assert.equal(await pressed("#mark"), "true");
+  const { x, y, width, height } = await (await page.$("canvas")).boundingBox(), cx = x + width / 2, cy = y + height / 2;
+  const pink = () => page.evaluate(() => { const c = document.querySelector("#overlay"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 60 && d[i + 3] > 200) n++; return n; });
+  await page.mouse.click(5 + x, 300 + y); // beside the model: nothing
+  assert.equal(await page.$eval("#marksave", (b) => b.disabled), true);
+  await page.mouse.click(cx, cy);
+  assert.equal(await text("#markhint"), "1 個標記");
+  await settle();
+  const one = await pink();
+  assert.ok(one > 100);
+  await page.click("#markline");
+  await page.mouse.move(cx - 80, cy - 40);
+  await page.mouse.down();
+  for (const [dx, dy] of [[-40, -40], [-40, 20], [-80, 20], [-80, -38]]) await page.mouse.move(cx + dx, cy + dy, { steps: 5 });
+  await page.mouse.up();
+  assert.equal(await text("#markhint"), "2 個標記");
+  await page.mouse.click(cx + 60, cy);
+  await page.click("#markundo");
+  assert.equal(await text("#markhint"), "2 個標記");
+  await settle();
+  assert.ok(await pink() > one);
+  await page.type("#marktext", "1 太薄，2 加圓角");
+  await choose("lid"); // looking at another model keeps the marks
+  await shows("lid");
+  assert.equal(await text("#markhint"), "拖曳圈出要改的地方");
+  await choose("base");
+  await until(() => document.querySelector("#markhint").textContent === "2 個標記");
+  assert.equal(await page.$eval("#marktext", (e) => e.value), "1 太薄，2 加圓角");
+  await page.click("#marksave");
+  await until(() => document.querySelector("#notice").textContent.includes("已存成任務"));
+  assert.equal(await page.$eval("#marker", (e) => e.hidden), true);
+  const task = (await (await fetch(s.url + "/api/tasks")).json()).at(-1), doc = await (await fetch(`${s.url}/api/marks/${task.log[0].marks}.json`)).json();
+  assert.deepEqual([task.title, task.models, doc.marks.length, doc.shots.length], ["1 太薄，2 加圓角", ["base"], 2, 1]);
+  const [p, line] = doc.marks;
+  assert.ok(Math.abs(p.at[0] - 20) < 0.3 && Math.abs(p.at[1] - 15) < 0.3 && p.at[2] === 5, String(p.at)); // the file's own coordinates
+  assert.deepEqual([p.normal, p.thick, p.line], [[0, 0, 1], 5, null]);
+  assert.ok(line.line.length > 8 && line.line.every((q) => q[2] === 5));
+  await choose("lid");
+  await shows("lid");
+  await page.evaluate(() => { document.querySelector("#notice button")?.click(); document.querySelector("#taskpanel").hidden && document.querySelector("#taskbtn").click(); [...document.querySelectorAll("#taskhead button")].find((b) => b.textContent === "看全部")?.click(); });
+  await page.evaluate(() => [...document.querySelectorAll(".marked button")].at(-1).click());
+  await until(() => !document.querySelector("#seeing").hidden);
+  await shows("base");
+  await settle();
+  assert.ok(await pink() > one);
+  await page.evaluate(() => [...document.querySelectorAll("#seeing button")].at(-1).click());
+  await settle();
+  assert.equal(await pink(), 0);
+  await page.evaluate(() => { [...document.querySelectorAll("#taskhead button")].find((b) => b.textContent === "只看選取的")?.click(); document.querySelector("#taskbtn").click(); });
+});
 test("the refresh button brings new versions, moved parts and lets versions be compared", { skip }, async () => {
   await nextScan();
   await s.put("projects/demo/base.stl", box(40, 30, 7), 30);
@@ -182,6 +237,15 @@ test("on a phone the details start closed and nothing sticks out", { skip }, asy
     card.scrollTop = card.scrollHeight;
     return box(".tune").bottom <= box("#info").bottom && box("#info").bottom < box("#bar").top;
   }), true);
+  // Marking with a finger leaves most of the model in sight.
+  await phone.evaluate(() => { document.querySelector("#info details").open = false; });
+  await phone.tap("#mark");
+  await phone.tap("#markline");
+  const at = await (await phone.$("canvas")).boundingBox(), finger = await phone.touchscreen.touchStart(at.x + at.width / 2 - 20, at.y + at.height / 2);
+  for (let i = 1; i <= 5; i++) await finger.move(at.x + at.width / 2 - 20 + i * 8, at.y + at.height / 2);
+  await finger.end();
+  assert.equal(await phone.$eval("#markhint", (e) => e.textContent), "1 個標記");
+  assert.equal(await phone.evaluate(() => document.querySelector("#marker").offsetHeight < 125 && document.documentElement.scrollWidth <= innerWidth), true);
   await phone.close();
 });
 test("without a connection the button says so", { skip }, async () => {
