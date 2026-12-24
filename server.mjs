@@ -296,7 +296,7 @@ async function readPrints() {
     const gcode = path.join(PRINTS, sha + ".gcode.3mf"), cut = await stat(gcode).catch(() => null);
     const slice = cut && await readSlice(gcode, cut);
     prints.set(sha, { files: { ...(cut && { gcode }), ...(solid && { glb }), png: path.join(PRINTS, sha + ".png"), print: path.join(PRINTS, sha + ".3mf") }, sha, id, name: `${label.replace(/[/:]/g, "-").replace(/\s+/g, " ")}.3mf`, info: {
-      id, title: "Lumina 疊色", label, kind: "main", order: 0, mtime: kept.at, slices: slice ? [slice] : [], versions: [], source: kept.note ? "Lumina 範例" : "Lumina 下載", file: kept.name, note: kept.note,
+      id, title: kept.title || "Lumina 疊色", figure: Boolean(kept.figure), label, kind: "main", order: 0, mtime: kept.at, slices: slice ? [slice] : [], versions: [], source: kept.source || (kept.note ? "Lumina 範例" : "Lumina 下載"), file: kept.name, note: kept.note,
       picture: solid ? "glb" : "png", print: true, colors: (kept.colors || []).filter((c) => /^#[0-9a-f]{6}/i.test(c)).map((c) => c.slice(0, 7)), layer: kept.layer,
     } });
   }

@@ -124,6 +124,25 @@ test("a slider makes the new size, offers it as a file, and goes back", { skip }
   await shows("高 1.00 cm");
   assert.equal(await page.$(".tune"), null);
 });
+test("a figure keeps its own colours", { skip }, async () => {
+  const p = new Float32Array([0, 0, 0, 0.04, 0, 0, 0, 0, 0.03, 0, 0.02, 0]), t = new Uint32Array([0, 1, 2, 0, 3, 1, 1, 3, 2, 2, 3, 0]), bin = Buffer.concat([Buffer.from(p.buffer), Buffer.from(t.buffer)]);
+  let json = JSON.stringify({ accessors: [{ bufferView: 0, componentType: 5126, count: 4, type: "VEC3" }, { bufferView: 1, componentType: 5125, count: 12, type: "SCALAR" }], bufferViews: [{ byteOffset: 0, byteLength: 48 }, { byteOffset: 48, byteLength: 48 }],
+    materials: [{ pbrMetallicRoughness: { baseColorFactor: [1, 0, 0, 1] } }], meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }] });
+  json += " ".repeat((4 - (json.length % 4)) % 4);
+  const word = (...n) => Buffer.from(new Uint32Array(n).buffer), base = "versions/prints/" + "a".repeat(64);
+  await s.put(base + ".glb", Buffer.concat([word(0x46546c67, 2, 28 + json.length + bin.length, json.length, 0x4e4f534a), Buffer.from(json), word(bin.length, 0x4e4942), bin]));
+  await s.put(base + ".3mf", "x");
+  await s.put(base + ".json", JSON.stringify({ name: "f.3mf", at: 1, title: "手辦", figure: true, label: "小恐龍", source: "MakerWorld", colors: ["#ff0000"] }));
+  await nextScan();
+  await page.click("#refresh");
+  await until(() => [...document.querySelectorAll("#list button")].some((b) => b.textContent.startsWith("小恐龍")));
+  await page.evaluate(() => [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith("小恐龍")).click());
+  await shows("手辦｜小恐龍");
+  assert.match(await text("#info"), /長 4\.00 × 寬 3\.00 × 高 2\.00 cm/);
+  assert.doesNotMatch(await text("#info"), /耗材/);
+  await choose("組裝圖");
+  await shows("高 1.00 cm");
+});
 test("double click on a part opens it", { skip }, async () => {
   const { x, y, width, height } = await (await page.$("canvas")).boundingBox();
   await page.mouse.click(x + width / 2, y + height / 2, { count: 2 });

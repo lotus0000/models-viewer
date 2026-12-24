@@ -33,7 +33,8 @@ new ResizeObserver(() => {
 
 // Models are in mm; the page shows cm.
 const cm = (mm, digits = 3) => (mm / 10).toFixed(digits);
-const VIEWS = { iso: [1, -1.3, 0.9], top: [0, -0.001, 1], front: [0, -1, 0], side: [1, 0, 0], bottom: [0, -0.001, -1] };
+const VIEWS = { iso: [1, -1.3, 0.9], top: [0, -0.001, 1], front: [0, -1, 0], side: [1, 0, 0], bottom: [0, -0.001, -1], figure: [1, -0.6, 0.35] };
+const firstView = (m) => (m?.figure ? "figure" : m?.picture ? "top" : "iso");
 function fit(direction) {
   const fov = THREE.MathUtils.degToRad(camera.fov) / 2;
   const half = Math.min(fov, Math.atan(Math.tan(fov) * camera.aspect));
@@ -196,11 +197,13 @@ async function loadPicture(m) {
     const g = new THREE.BufferGeometry(), pbr = doc.materials[p.material].pbrMetallicRoughness;
     const turned = (i, scale) => { const s = read(i), o = new Float32Array(s.length); for (let k = 0; k < s.length; k += 3) { o[k] = s[k] * scale; o[k + 1] = -s[k + 2] * scale; o[k + 2] = s[k + 1] * scale; } return new THREE.BufferAttribute(o, 3); };
     g.setAttribute("position", turned(p.attributes.POSITION, 1000));
-    g.setAttribute("normal", turned(p.attributes.NORMAL, 1));
+    if (p.attributes.NORMAL !== undefined) g.setAttribute("normal", turned(p.attributes.NORMAL, 1));
     if (p.attributes.TEXCOORD_0 !== undefined) g.setAttribute("uv", new THREE.BufferAttribute(read(p.attributes.TEXCOORD_0), 2));
     g.setIndex(new THREE.BufferAttribute(read(p.indices), 1));
     const image = pbr.baseColorTexture && doc.images[doc.textures[pbr.baseColorTexture.index].source];
-    return { geometry: g.toNonIndexed(), map: image && await texture(new Blob([bytes(doc.bufferViews[image.bufferView])], { type: image.mimeType })),
+    const geometry = g.toNonIndexed();
+    if (!geometry.attributes.normal) geometry.computeVertexNormals(); // flat faces
+    return { geometry, map: image && await texture(new Blob([bytes(doc.bufferViews[image.bufferView])], { type: image.mimeType })),
       color: pbr.baseColorFactor && "#" + new THREE.Color(...pbr.baseColorFactor.slice(0, 3)).getHexString() };
   }));
 }
@@ -278,7 +281,7 @@ renderer.domElement.addEventListener("pointerup", (e) => {
 });
 
 // Double click: a part of an assembly opens, anything else puts the view back.
-const resetView = () => { if (shown) view(openModel?.picture ? "top" : "iso"); };
+const resetView = () => { if (shown) view(firstView(openModel)); };
 renderer.domElement.addEventListener("dblclick", (e) => {
   if (measuring || !shown) return;
   const part = shown.userData.assembly && probe(e)?.mesh;
@@ -560,7 +563,7 @@ async function open(m) {
     apartBtn.hidden = !m.parts;
     showInfo(m);
     markSeen(m);
-    view(m.picture ? "top" : "iso");
+    view(firstView(m));
   } catch (e) {
     if (mine !== token) return;
     put(null);
@@ -569,7 +572,7 @@ async function open(m) {
 }
 function pictureInfo(m) {
   const colors = el("div", { className: "inks" }, ...m.colors.map((c) => { const i = el("i", { title: c }); i.style.background = c; return i; }));
-  const facts = [m.colors.length && `${m.colors.length} 種耗材`, m.layer && `層高 ${[m.layer].flat().join("／")} mm`, m.swaps && `換色 ${m.swaps} 次`].filter(Boolean);
+  const facts = [!m.figure && m.colors.length && `${m.colors.length} 種耗材`, m.layer && `層高 ${[m.layer].flat().join("／")} mm`, m.swaps && `換色 ${m.swaps} 次`].filter(Boolean);
   const [s] = m.slices;
   return [el("small", { textContent: facts.join(" · ") }), colors,
     ...(s ? [el("small", { textContent: `列印約 ${time(s)} · ${s.grams.toFixed(0)} g ${s.filament} · ${s.printer} · ${s.plate}` })] : []),
@@ -638,7 +641,7 @@ async function drawThumbs() {
       const { r, cam, set } = studio;
       tint(group, "#ffffff");
       set.add(group);
-      cam.position.set(...(m.picture ? VIEWS.top : VIEWS.iso)).setLength((group.userData.radius / Math.sin(Math.PI / 12)) * 0.95);
+      cam.position.set(...VIEWS[firstView(m)]).setLength((group.userData.radius / Math.sin(Math.PI / 12)) * 0.95);
       cam.lookAt(0, 0, 0);
       r.render(set, cam);
       const url = r.domElement.toDataURL("image/webp", 0.85);
