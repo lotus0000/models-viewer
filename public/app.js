@@ -31,7 +31,9 @@ new ResizeObserver(() => {
   draw();
 }).observe(main);
 
-const VIEWS = { iso: [1, -1.3, 0.9], top: [0, -0.001, 1], front: [0, -1, 0], side: [1, 0, 0] };
+// Models are in mm; the page shows cm.
+const cm = (mm, digits = 3) => (mm / 10).toFixed(digits);
+const VIEWS = { iso: [1, -1.3, 0.9], top: [0, -0.001, 1], front: [0, -1, 0], side: [1, 0, 0], bottom: [0, -0.001, -1] };
 function fit(direction) {
   const fov = THREE.MathUtils.degToRad(camera.fov) / 2;
   const half = Math.min(fov, Math.atan(Math.tan(fov) * camera.aspect));
@@ -47,7 +49,7 @@ function view(name) {
   const own = name === "front" && models.find((m) => m.id === current)?.front;
   fit(new THREE.Vector3(...(own || VIEWS[name])));
 }
-for (const b of document.querySelectorAll("#bar [data-v]")) b.onclick = () => view(b.dataset.v);
+for (const b of document.querySelectorAll("#views [data-v]")) b.onclick = () => view(b.dataset.v);
 
 // One preview colour for every model, remembered in this browser. The STL itself has no colour.
 const COLORS = { 藍: "#5f9fd4", 白: "#eeeeea", 灰: "#8d949b", 黑: "#2a2c2f", 紅: "#cf3f3a", 橘: "#ee8434", 黃: "#efc73c", 綠: "#4ba56a", 紫: "#8662b8", 粉: "#eb9ab6" };
@@ -71,13 +73,18 @@ const swatches = Object.entries(COLORS).map(([name, value]) => {
 });
 $("#colors").append(...swatches, customBox);
 const colorBtn = $("#colorbtn"), colorBox = $("#colors");
-function showColors(open) {
-  colorBox.hidden = !open;
-  colorBtn.setAttribute("aria-expanded", open);
-  store.set("colorsOpen", open ? "1" : "");
+// A button that opens and closes a row of choices, remembered in this browser.
+function foldable(button, box, key) {
+  const show = (open) => {
+    box.hidden = !open;
+    button.setAttribute("aria-expanded", open);
+    store.set(key, open ? "1" : "");
+  };
+  button.onclick = () => show(box.hidden);
+  show(store.get(key) === "1");
 }
-colorBtn.onclick = () => showColors(colorBox.hidden);
-showColors(store.get("colorsOpen") === "1");
+foldable(colorBtn, colorBox, "colorsOpen");
+foldable($("#viewbtn"), $("#views"), "viewsOpen");
 function pick(value) {
   color = value;
   store.set("color", value);
@@ -221,7 +228,7 @@ function applyCut() {
   const keep = (cut.axis === 1 ? 1 : -1) * (cut.flip ? -1 : 1);
   plane.normal.set(0, 0, 0).setComponent(cut.axis, keep);
   plane.constant = -keep * at;
-  $("#cutmm").textContent = `${(cut.at * size).toFixed(1)} mm`;
+  $("#cutpos").textContent = `${cm(cut.at * size, 2)} cm`;
   for (const x of shown.children) {
     x.material.clippingPlanes = cut.on ? [plane] : null;
     if (!x.children[0]) continue;
@@ -269,10 +276,10 @@ function showPoints() {
   readout.hidden = !measuring;
   const [a, b] = points;
   if (!a) readout.textContent = "點模型上的第一點";
-  else if (!b) readout.textContent = `${a.thick ? `這裡厚 ${a.thick.toFixed(2)} mm。` : ""}再點第二點量距離`;
+  else if (!b) readout.textContent = `${a.thick ? `這裡厚 ${cm(a.thick)} cm。` : ""}再點第二點量距離`;
   else {
     const d = b.point.clone().sub(a.point);
-    readout.textContent = `距離 ${d.length().toFixed(2)} mm（左右 ${Math.abs(d.x).toFixed(2)}、前後 ${Math.abs(d.y).toFixed(2)}、上下 ${Math.abs(d.z).toFixed(2)}）`;
+    readout.textContent = `距離 ${cm(d.length())} cm（左右 ${cm(Math.abs(d.x))}、前後 ${cm(Math.abs(d.y))}、上下 ${cm(Math.abs(d.z))}）`;
   }
   draw();
 }
@@ -380,10 +387,10 @@ async function compare(m, v, out) {
     put(group);
     fit(camera.position.clone());
     const va = volume(a) / 1000, vb = volume(b) / 1000, change = area(added.changed) + area(lost.changed);
-    const dims = (s) => `${s.x.toFixed(2)} × ${s.y.toFixed(2)} × ${s.z.toFixed(2)}`;
+    const dims = (s) => `${cm(s.x)} × ${cm(s.y)} × ${cm(s.z)}`;
     out.replaceChildren(...[
       change < 0.01 ? "形狀沒有差異" : "綠色：新版才有的表面，紅色：已移除的表面",
-      dims(sa) === dims(sb) ? "外框尺寸沒變" : `外框 ${dims(sb)} → ${dims(sa)} mm`,
+      dims(sa) === dims(sb) ? "外框尺寸沒變" : `外框 ${dims(sb)} → ${dims(sa)} cm`,
       `體積 ${vb.toFixed(2)} → ${va.toFixed(2)} cm³（${va >= vb ? "+" : ""}${((va / vb - 1) * 100).toFixed(1)}%）`,
     ].map((textContent) => el("small", { textContent })), ...buttons);
   } catch (e) {
@@ -419,7 +426,7 @@ async function open(m) {
     apartBtn.hidden = !m.parts;
     const box = el("details", { open: (store.get("infoOpen") ?? (innerWidth > 700 ? "1" : "0")) === "1" },
       el("summary", {}, el("strong", {}, `${m.title}｜${m.label}${m.kind === "main" ? "" : "｜" + KINDS[m.kind]}`, el("i"))),
-      el("small", { textContent: `長 ${s.x.toFixed(1)} × 寬 ${s.y.toFixed(1)} × 高 ${s.z.toFixed(1)} mm` }),
+      el("small", { textContent: `長 ${cm(s.x, 2)} × 寬 ${cm(s.y, 2)} × 高 ${cm(s.z, 2)} cm` }),
       ...(m.parts ? partInfo(m) : [el("small", { className: "path", textContent: `${m.source} · ${m.file}` }), ...printInfo(m), ...versionInfo(m)]));
     box.ontoggle = () => store.set("infoOpen", box.open ? "1" : "0");
     info.replaceChildren(box);
