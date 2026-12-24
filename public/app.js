@@ -173,7 +173,7 @@ function solid(geometry, userData) {
 }
 // Lumina's colour preview (GLB: metres, Y up) as parts in mm, Z up. Only what Lumina writes is supported.
 async function loadPicture(m) {
-  const r = await fetch(`/api/picture/${m.id}.${m.picture}?v=${m.v}`);
+  const r = await fetch(`/api/picture/${m.id}.${m.picture}?v=${m.v}&at=${m.mtime}`);
   if (!r.ok) throw new Error(r.status === 404 ? t("檔案已不存在，請重新整理") : t("伺服器錯誤 {n}", { n: r.status }));
   const texture = async (blob) => {
     const t = new THREE.Texture(await createImageBitmap(blob));
@@ -197,7 +197,8 @@ async function loadPicture(m) {
     const a = doc.accessors[i], b = bytes(doc.bufferViews[a.bufferView]), n = a.count * { SCALAR: 1, VEC2: 2, VEC3: 3 }[a.type];
     return new { 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array }[a.componentType](b.slice(a.byteOffset || 0).buffer, 0, n);
   };
-  return Promise.all(doc.meshes[0].primitives.map(async (p) => {
+  // A figure has a mesh for each part (its name, and in `extras.apart` how far it moves, in mm with Z up), with one shape per colour.
+  return Promise.all(doc.meshes.flatMap((mesh) => mesh.primitives.map(async (p) => {
     const g = new THREE.BufferGeometry(), pbr = doc.materials[p.material].pbrMetallicRoughness;
     const turned = (i, scale) => { const s = read(i), o = new Float32Array(s.length); for (let k = 0; k < s.length; k += 3) { o[k] = s[k] * scale; o[k + 1] = -s[k + 2] * scale; o[k + 2] = s[k + 1] * scale; } return new THREE.BufferAttribute(o, 3); };
     g.setAttribute("position", turned(p.attributes.POSITION, 1000));
@@ -207,17 +208,17 @@ async function loadPicture(m) {
     const image = pbr.baseColorTexture && doc.images[doc.textures[pbr.baseColorTexture.index].source];
     const geometry = g.toNonIndexed();
     if (!geometry.attributes.normal) geometry.computeVertexNormals(); // flat faces
-    return { geometry, map: image && await texture(new Blob([bytes(doc.bufferViews[image.bufferView])], { type: image.mimeType })),
+    return { geometry, part: mesh.extras?.apart && mesh, map: image && await texture(new Blob([bytes(doc.bufferViews[image.bufferView])], { type: image.mimeType })),
       color: pbr.baseColorFactor && "#" + new THREE.Color(...pbr.baseColorFactor.slice(0, 3)).getHexString() };
-  }));
+  })));
 }
 // One group for a single model or a whole assembly.
 const ALONE = [{ at: [0, 0, 0], rot: [1, 0, 0, 0, 1, 0, 0, 0, 1], apart: [0, 0, 0] }];
 async function build(m) {
   if (m.picture) {
     const group = new THREE.Group();
-    for (const { geometry, map, color: own } of await loadPicture(m)) {
-      const x = solid(geometry, { kind: 0, place: ALONE[0], model: m, fixed: own || "#ffffff" });
+    for (const { geometry, map, part, color: own } of await loadPicture(m)) {
+      const x = solid(geometry, { kind: 0, place: { ...ALONE[0], ...part?.extras }, part, model: m, fixed: own || "#ffffff" });
       if (map) x.material.map = map;
       group.add(x);
     }
@@ -268,12 +269,13 @@ function setApart(apart) {
 
 // Clicking (not dragging) a part of an assembly shows which one it is.
 let picked = null, pressed = null;
+const whole = (x) => (x?.userData.part ? shown.children.filter((y) => y.userData.part === x.userData.part) : x ? [x] : []);
 function choose(x) {
-  if (picked) picked.material.emissive.set(0);
+  for (const y of whole(picked)) y.material.emissive.set(0);
   picked = x;
-  if (x) x.material.emissive.set(0x7a5200);
+  for (const y of whole(x)) y.material.emissive.set(0x7a5200);
   const name = info.querySelector("summary i");
-  if (name) name.textContent = x ? "｜" + said(x.userData.model.label) : "";
+  if (name) name.textContent = x ? "｜" + said(x.userData.part?.name || x.userData.model.label) : "";
   for (const b of info.querySelectorAll("[data-id]")) b.setAttribute("aria-current", b.dataset.id === x?.userData.model.id);
   draw();
 }
@@ -290,7 +292,7 @@ renderer.domElement.addEventListener("pointerup", (e) => {
   if (!pressed || !shown || Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) > 5) return;
   if (measuring) return addPoint(probe(e));
   if (marking) return e.button === 0 && !tracing ? addMark(under(e)) : undefined;
-  if (shown.userData.assembly) choose(probe(e)?.mesh || null);
+  if (!apartBtn.hidden) choose(probe(e)?.mesh || null);
 });
 
 // Double click: a part of an assembly opens, anything else puts the view back.
@@ -600,7 +602,7 @@ async function open(m) {
     Object.assign(group.userData, { assembly: Boolean(m.parts), model: m });
     stopSeeing();
     put(group);
-    apartBtn.hidden = !m.parts;
+    apartBtn.hidden = !m.parts && !group.children[0].userData.part;
     showInfo(m);
     markSeen(m);
     view(firstView(m));
@@ -618,7 +620,7 @@ function pictureInfo(m) {
   const lines = [...(s ? [line(`${t("列印約 {time}", { time: time(s) })} · ${s.grams.toFixed(0)} g ${s.filament} · ${s.printer} · ${s.plate}`)] : []), ...(facts.length ? [line(facts.join(" · "))] : []),
     ...(m.picture === "png" ? [line(t("這件作品沒有 3D 預覽，只顯示圖片"))] : [])];
   return [...(m.colors.length ? [colors] : []), ...(lines.length ? [el("div", { className: "facts" }, ...lines)] : []),
-    ...(m.note ? [line(m.note)] : []), actions(m),
+    ...(m.note ? [line(m.note)] : []), ...(apartBtn.hidden ? [] : [line(t("按「拆開」看零件怎麼接，點零件看名稱和在第幾盤"))]), actions(m),
     ...(m.steps?.length ? [el("details", { className: "steps", open: true, ontoggle: (e) => e.stopPropagation() }, el("summary", { textContent: t("列印步驟") }), el("ol", {}, ...m.steps.map((step) => el("li", { textContent: step }))))] : [])];
 }
 function partInfo(m) {

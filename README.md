@@ -106,6 +106,8 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 
 - 和疊色範例放在同一個地方：`versions/prints/<3MF 的 sha256>` 加 `.3mf`、`.glb`、`.png`、`.json`，不進 git（別人的作品不可散布）。
 - `.json` 用 `title: "手辦"`、`figure: true`、`source`、`label`、`note`、`colors`、`steps`（列印步驟，一行一步）。顏色在 GLB 裡，不跟網站的顏色變；GLB 沒有法線時頁面會自己算。
+- 要能「拆開」，GLB 裡每個零件各一個 mesh：`name` 是點零件時顯示的名稱，`extras.apart` 是拆開時移動的距離 `[x, y, z]`（mm，Z 朝上）。
+- 只換 GLB 時，把 `.json` 的 `at` 改成現在的時間（毫秒）再重啟，瀏覽器才會重新下載。
 
 ## 列印紀錄與更新
 

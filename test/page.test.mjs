@@ -209,6 +209,49 @@ test("a figure keeps its own colours", { skip }, async () => {
   await choose("組裝圖");
   await shows("高 1.00 cm");
 });
+test("a figure comes apart, and a click names the part in all its colours", { skip }, async () => {
+  // Two boxes of 20 mm next to each other; the right one has two colours and moves 30 mm away.
+  const corner = (x, z) => [[x, z, 0], [x + 0.02, z, 0], [x + 0.02, z, 0.02], [x, z, 0.02]].flat(), quad = (x) => new Float32Array([...corner(x, 0), ...corner(x, 0.01)]);
+  const order = new Uint32Array([0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6]), bin = Buffer.concat([quad(0), quad(0.02), order].map((a) => Buffer.from(a.buffer)));
+  const shape = (points, material) => ({ attributes: { POSITION: points }, indices: 2, material });
+  let json = JSON.stringify({ accessors: [0, 1].map((i) => ({ bufferView: i, componentType: 5126, count: 8, type: "VEC3" })).concat({ bufferView: 2, componentType: 5125, count: 12, type: "SCALAR" }),
+    bufferViews: [[0, 96], [96, 96], [192, 48]].map(([byteOffset, byteLength]) => ({ byteOffset, byteLength })), materials: [[1, 0, 0, 1], [0, 0, 1, 1]].map((baseColorFactor) => ({ pbrMetallicRoughness: { baseColorFactor } })),
+    meshes: [{ name: "左塊 · 第 1 盤", extras: { apart: [0, 0, 0] }, primitives: [shape(0, 0)] }, { name: "右塊 · 第 2 盤", extras: { apart: [30, 0, 0] }, primitives: [shape(1, 0), shape(1, 1)] }] });
+  json += " ".repeat((4 - (Buffer.byteLength(json) % 4)) % 4);
+  const text = Buffer.from(json), word = (...n) => Buffer.from(new Uint32Array(n).buffer), base = "versions/prints/" + "c".repeat(64);
+  await s.put(base + ".glb", Buffer.concat([word(0x46546c67, 2, 28 + text.length + bin.length, text.length, 0x4e4f534a), text, word(bin.length, 0x4e4942), bin]));
+  await s.put(base + ".3mf", "x");
+  await s.put(base + ".json", JSON.stringify({ name: "h.3mf", at: 1, title: "手辦", figure: true, label: "two blocks", source: "MakerWorld", colors: ["#ff0000", "#0000ff"] }));
+  await nextScan();
+  await page.click("#refresh");
+  await until(() => [...document.querySelectorAll("#list button")].some((b) => b.textContent.startsWith("two blocks")));
+  await page.evaluate(() => [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith("two blocks")).click());
+  await shows("手辦｜two blocks");
+  assert.match(await page.$eval("#info", (e) => e.textContent), /長 4\.00 × 寬 2\.00 × 高 1\.00 cm/);
+  assert.equal(await page.$eval("#apart", (b) => b.hidden), false);
+  const names = async () => { // what clicks along the middle of the picture say
+    const { x, y, width, height } = await (await page.$("canvas")).boundingBox(), said = new Set();
+    for (let i = 1; i < 12; i++) { await page.mouse.click(x + (width * i) / 12, y + height / 2); await settle(30); said.add(await page.$eval("#info summary i", (e) => e.textContent)); }
+    return said;
+  };
+  await page.click("#viewbtn");
+  await page.click("[data-v=top]");
+  const together = await names();
+  assert.ok(together.has("｜左塊 · 第 1 盤") && together.has("｜右塊 · 第 2 盤"), [...together].join());
+  const shot = async () => (await page.$("canvas")).screenshot({ encoding: "base64" }), before = await shot();
+  await page.click("#apart");
+  assert.equal(await pressed("#apart"), "true");
+  await settle();
+  assert.notEqual(await shot(), before);
+  assert.ok((await names()).has("｜右塊 · 第 2 盤"));
+  await page.click("#apart");
+  assert.equal(await pressed("#apart"), "false");
+  await page.evaluate(() => [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith("小恐龍")).click());
+  await shows("手辦｜小恐龍");
+  assert.equal(await page.$eval("#apart", (b) => b.hidden), true); // one piece: nothing to take apart
+  await choose("組裝圖");
+  await shows("高 1.00 cm");
+});
 test("the model stays whole when its space gets narrow, and the title stays tidy", { skip }, async () => {
   const cut = async () => page.evaluate( // model pixels at the left and right edge
     async (b) => {

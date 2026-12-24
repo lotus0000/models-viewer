@@ -20,6 +20,7 @@ export const words = {
   "下載列印檔": "Download print file", "下載切片檔": "Download sliced file", "下載舊切片檔": "Download old sliced file", "（{n} 件）": " ({n} {n|copy|copies})", "下載 STL": "Download STL",
   "長": "Length", "寬": "Width", "高": "Height", "載入 {name}…": "Loading {name}…", "打不開 {name}：{why}": "Could not open {name}: {why}", "{n} 種耗材": "{n} {n|filament|filaments}", "換色 {n} 次": "{n} colour {n|change|changes}",
   "這件作品沒有 3D 預覽，只顯示圖片": "This work has no 3D preview, only a picture", "列印步驟": "Print steps", "打開這個零件": "Open this part", "點畫面上的零件看名稱，點下面的按鈕打開零件": "Click a part in the view for its name, or a button below to open it",
+  "按「拆開」看零件怎麼接，點零件看名稱和在第幾盤": "Press Explode to see how the parts join. Click a part for its name and plate.",
   "缺少 {n} 種零件：{names}": "{n} {n|part is|parts are} missing: {names}", "、": ", ", "試印件": "Test prints", "舊版": "Old versions", "組裝圖": "Assembly",
   // errors
   "檔案已更新或不存在，請按「更新」": "The file changed or is gone. Press Refresh.", "伺服器錯誤 {n}": "Server error {n}", "伺服器錯誤": "Server error", "模型是空的": "The model is empty", "檔案已不存在，請重新整理": "The file is gone. Reload the page.", "預覽檔格式不對": "The preview file is not in the right format",

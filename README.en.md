@@ -106,6 +106,8 @@ Restart after changing `server.mjs`, `mesh.mjs`, `layouts.mjs` or `tune.mjs`. Ch
 
 - Stored with the layered colour samples: `versions/prints/<sha256 of the 3MF>` plus `.3mf`, `.glb`, `.png` and `.json`. They are not in git, because other people's work must not be redistributed.
 - The `.json` uses `title: "手辦"` (figure), `figure: true`, `source`, `label`, `note`, `colors` and `steps` (print steps, one per line). Colours come from the GLB and do not follow the page's colour setting. If the GLB has no normals, the page computes them.
+- To let a figure be taken apart, give the GLB one mesh per part: `name` is shown when the part is clicked, and `extras.apart` is how far it moves, `[x, y, z]` in mm with Z up.
+- When you replace only the GLB, set `at` in the `.json` to the current time (milliseconds) and restart, so browsers download it again.
 
 ## Print records and refreshing
 
