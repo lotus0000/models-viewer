@@ -213,8 +213,10 @@ async function readPrints() {
     const own = kept.label || kept.name.match(/^(.+)_Lumina_/)?.[1];
     const glb = path.join(PRINTS, sha + ".glb"), solid = await stat(glb).then(() => true, () => false);
     const label = own || `疊色 ${new Date(kept.at).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })}`;
-    prints.set(sha, { files: { ...(solid && { glb }), png: path.join(PRINTS, sha + ".png"), print: path.join(PRINTS, sha + ".3mf") }, sha, id, name: `${label.replace(/[/:]/g, "-").replace(/\s+/g, " ")}.3mf`, info: {
-      id, title: "Lumina 疊色", label, kind: "main", order: 0, mtime: kept.at, slices: [], versions: [], source: kept.note ? "Lumina 範例" : "Lumina 下載", file: kept.name, note: kept.note,
+    const gcode = path.join(PRINTS, sha + ".gcode.3mf"), cut = await stat(gcode).catch(() => null);
+    const slice = cut && await readSlice(gcode, cut);
+    prints.set(sha, { files: { ...(cut && { gcode }), ...(solid && { glb }), png: path.join(PRINTS, sha + ".png"), print: path.join(PRINTS, sha + ".3mf") }, sha, id, name: `${label.replace(/[/:]/g, "-").replace(/\s+/g, " ")}.3mf`, info: {
+      id, title: "Lumina 疊色", label, kind: "main", order: 0, mtime: kept.at, slices: slice ? [slice] : [], versions: [], source: kept.note ? "Lumina 範例" : "Lumina 下載", file: kept.name, note: kept.note,
       picture: solid ? "glb" : "png", print: true, colors: (kept.colors || []).filter((c) => /^#[0-9a-f]{6}/i.test(c)).map((c) => c.slice(0, 7)), layer: kept.layer,
     } });
   }
@@ -373,14 +375,14 @@ http.createServer(async (req, res) => {
       res.writeHead(200, { "content-type": "model/stl", "content-length": s.size, "content-disposition": attachment(path.basename(hit.file)) });
       return createReadStream(hit.file).on("error", () => res.destroy()).pipe(res);
     }
-    const [, pictureId, part] = url.pathname.match(/^\/api\/picture\/([0-9a-f]{16})\.(glb|png|print)$/) || [];
+    const [, pictureId, part] = url.pathname.match(/^\/api\/picture\/([0-9a-f]{16})\.(glb|png|print|gcode)$/) || [];
     if (pictureId) {
       if (!pictures.has(pictureId)) await scan();
       const hit = pictures.get(pictureId), file = hit?.files[part];
       const s = file && await stat(file).catch(() => null);
       if (!s) return send(404, "text/plain", "not found");
-      if (part !== "print") return await sendCached(req, res, part === "glb" ? "model/gltf-binary" : "image/png", file, `${s.size}:${s.mtimeMs}`, () => readFile(file));
-      res.writeHead(200, { "content-type": "application/octet-stream", "content-length": s.size, "content-disposition": attachment(hit.name) });
+      if (part === "glb" || part === "png") return await sendCached(req, res, part === "glb" ? "model/gltf-binary" : "image/png", file, `${s.size}:${s.mtimeMs}`, () => readFile(file));
+      res.writeHead(200, { "content-type": "application/octet-stream", "content-length": s.size, "content-disposition": attachment(part === "gcode" ? hit.name.replace(/\.3mf$/, ".gcode.3mf") : hit.name) });
       return createReadStream(file).on("error", () => res.destroy()).pipe(res);
     }
     const version = url.pathname.match(/^\/api\/version\/([0-9a-f]{32})$/)?.[1];

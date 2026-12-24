@@ -117,12 +117,12 @@ function paint() {
 
 paint();
 
+const time = (s) => { const min = Math.round(s.seconds / 60), h = Math.floor(min / 60); return `${h ? h + " 小時 " : ""}${min % 60} 分`; };
 function printInfo(m) {
   const link = (href, text) => Object.assign(document.createElement("a"), { href, textContent: text, download: "" });
   const line = (text, warn) => Object.assign(document.createElement("small"), { textContent: text, className: warn ? "warn" : "" });
   const stl = link(`/api/model/${m.id}?download`, "下載 STL");
   if (!m.slices.length) return [line("還沒有切片檔，無法估計列印時間"), stl];
-  const time = (s) => { const min = Math.round(s.seconds / 60), h = Math.floor(min / 60); return `${h ? h + " 小時 " : ""}${min % 60} 分`; };
   const s = m.slices[0], many = m.slices.length > 1;
   return [
     ...m.slices.map((x) => line(`${x.copies > 1 || many ? x.copies + " 件：" : ""}列印約 ${time(x)} · ${x.grams < 10 ? x.grams.toFixed(1) : x.grams.toFixed(0)} g ${x.filament}`)),
@@ -490,10 +490,13 @@ async function open(m) {
 function pictureInfo(m) {
   const colors = el("div", { className: "inks" }, ...m.colors.map((c) => { const i = el("i", { title: c }); i.style.background = c; return i; }));
   const facts = [m.colors.length && `${m.colors.length} 種耗材`, m.layer && `層高 ${[m.layer].flat().join("／")} mm`, m.swaps && `換色 ${m.swaps} 次`].filter(Boolean);
+  const [s] = m.slices;
   return [el("small", { textContent: facts.join(" · ") }), colors,
+    ...(s ? [el("small", { textContent: `列印約 ${time(s)} · ${s.grams.toFixed(0)} g ${s.filament} · ${s.printer} · ${s.plate}` })] : []),
     ...(m.note ? [el("small", { textContent: m.note })] : []),
     ...(m.picture === "png" ? [el("small", { textContent: "這件作品沒有 3D 預覽，只顯示圖片" })] : []),
-    ...(m.print ? [el("a", { href: `/api/picture/${m.id}.print`, textContent: "下載列印檔", download: "" })] : [])];
+    ...(m.print ? [el("a", { href: `/api/picture/${m.id}.print`, textContent: "下載列印檔", download: "" })] : []),
+    ...(s ? [el("a", { href: `/api/picture/${m.id}.gcode`, textContent: "下載切片檔", download: "" })] : [])];
 }
 function partInfo(m) {
   const buttons = m.parts.map((p) => {

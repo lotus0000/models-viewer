@@ -3,7 +3,10 @@
 
   slice.py model.stl --out DIR [--filament 'Generic PETG'] [--copies 4] [--walls 3] [--bottoms 4] [--infill 15]
 
-Writes DIR/<stem>[_xN]_<printer>_<material>.gcode.3mf. No supports; keeps the STL's orientation.
+  slice.py lumina-print.3mf --out DIR
+
+A .3mf is sliced with the settings saved inside it and written as DIR/<stem>.gcode.3mf.
+An STL is written as DIR/<stem>[_xN]_<printer>_<material>.gcode.3mf: no supports; keeps the STL's orientation.
 """
 import argparse, json, pathlib, subprocess, sys, tempfile
 
@@ -21,6 +24,18 @@ def profile(root, kind, name):
     return {**base, "inherits": "", "from": "system"}
 
 
+def run_slice(command, o, tmp, name):
+    run = subprocess.run([*command, "--export-3mf", name, "--outputdir", str(tmp), str(o.stl.resolve())],
+                         capture_output=True, text=True, timeout=300)
+    result = json.loads((tmp / "result.json").read_text()) if (tmp / "result.json").exists() else {}
+    if run.returncode or result.get("return_code") != 0 or len(result.get("sliced_plates", [])) != 1:
+        sys.exit(f'{o.stl.name}: {result.get("error_string") or (run.stdout + run.stderr)[-800:]} '
+                 f'(plates: {len(result.get("sliced_plates", []))})')
+    o.out.mkdir(parents=True, exist_ok=True)
+    (o.out / name).write_bytes((tmp / name).read_bytes())
+    print(o.out / name)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("stl", type=pathlib.Path)
@@ -36,6 +51,9 @@ def main():
     config = json.loads((HERE / "config.json").read_text())
     app = pathlib.Path(config.get("bambuStudio", "/Applications/BambuStudio.app")) / "Contents"
     root = app / "Resources/profiles/BBL"
+    if o.stl.suffix.lower() == ".3mf":
+        with tempfile.TemporaryDirectory() as tmp:
+            return run_slice([str(app / "MacOS/BambuStudio"), "--slice", "0", "--debug", "1"], o, pathlib.Path(tmp), f"{o.stl.stem}.gcode.3mf")
     machine_name, process_name = f"Bambu Lab {o.printer} 0.4 nozzle", f"0.20mm Standard @BBL {o.printer}"
     filament_name = f"{o.filament} @BBL {o.printer}"
     machine, process, filament = (profile(root, *x) for x in
@@ -56,15 +74,7 @@ def main():
                    "--load-filaments", f"{tmp}/filament.json"]
         if o.copies > 1:
             command += ["--clone-objects", str(o.copies)]
-        run = subprocess.run([*command, "--export-3mf", name, "--outputdir", str(tmp), str(o.stl.resolve())],
-                             capture_output=True, text=True, timeout=300)
-        result = json.loads((tmp / "result.json").read_text()) if (tmp / "result.json").exists() else {}
-        if run.returncode or result.get("return_code") != 0 or len(result.get("sliced_plates", [])) != 1:
-            sys.exit(f'{o.stl.name}: {result.get("error_string") or (run.stdout + run.stderr)[-800:]} '
-                     f'(plates: {len(result.get("sliced_plates", []))})')
-        o.out.mkdir(parents=True, exist_ok=True)
-        (o.out / name).write_bytes((tmp / name).read_bytes())
-    print(o.out / name)
+        run_slice(command, o, tmp, name)
 
 
 main()
