@@ -97,3 +97,7 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 - 剖面：切面靠畫出外殼的內側面來填滿，所以模型必須水密。
 - 版本：伺服器每 5 分鐘和每次讀清單時檢查 STL，內容變了就壓縮存進 `versions/`（不進 git）。標示「從 git 重做」的是用舊提交重新匯出的，不是當時的原檔。`MODELS_VERSIONS` 可改位置，測試時用。
 - `public/compare.js` 把表面切小後逐塊比對，誤差 0.02 mm 內算相同。
+
+## 授權
+
+程式以 [MIT](LICENSE) 授權。`public/three.js` 內含 [three.js](https://github.com/mrdoob/three.js)，同為 MIT 授權，版權屬於 three.js 作者。
