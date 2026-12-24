@@ -12,6 +12,7 @@ import { promisify } from "node:util";
 import { brotliCompress, brotliDecompress, constants, gunzip as gunzipCallback, gzip as gzipCallback } from "node:zlib";
 import { readLayout } from "./layouts.mjs";
 import { pack, wholeStl } from "./mesh.mjs";
+import { makeTuned, readTune, readValues, Refused } from "./tune.mjs";
 
 const run = promisify(execFile);
 const gzip = promisify(gzipCallback), gunzip = promisify(gunzipCallback);
@@ -122,6 +123,33 @@ async function updateLayouts(scads, root) {
   await mkdir(VERSIONS, { recursive: true });
   await writeFile(LAYOUTS_KEPT + ".new", JSON.stringify(Object.fromEntries(next), null, 1));
   await rename(LAYOUTS_KEPT + ".new", LAYOUTS_KEPT);
+}
+
+// Sizes that can be tried on the page (tune.json). Nothing is kept: a shape takes about 0.1 s to make.
+const TUNE = process.env.MODELS_TUNE || path.join(PUBLIC, "..", "tune.json");
+async function attachTunes(hits, scads, root) {
+  const plans = JSON.parse(await readFile(TUNE, "utf8"));
+  for (const hit of hits) {
+    const { stem, kind } = hit.info, project = path.relative(root, hit.file).split(path.sep)[0];
+    const plan = kind !== "old" && plans.find((p) => p.project === project && Object.hasOwn(p.models, stem));
+    if (!plan) continue;
+    try {
+      const files = scads.filter((f) => f.startsWith(path.join(root, project) + path.sep)).sort();
+      const stamps = await Promise.all(files.map((f) => stat(f).then((s) => `${f}:${s.size}:${s.mtimeMs}`, () => f)));
+      const design = createHash("sha256").update(stamps.join("\n")).digest("hex").slice(0, 16);
+      hit.info.tune = { ...(await readTune(plan, stem, root)), design };
+      hit.plan = plan; hit.root = root;
+    } catch (e) { console.error("tune", stem, e.message); }
+  }
+}
+// One at a time, and only a few may wait, so the page can't keep the Mac busy.
+let tuning = Promise.resolve(), queued = 0;
+async function tuned(hit, values) {
+  if (queued >= 6) return null;
+  queued++;
+  const made = tuning.then(() => makeTuned(hit.plan, hit.info.stem, values, { openscad, root: hit.root }));
+  tuning = made.catch(() => {}).then(() => { queued--; });
+  return made;
 }
 
 // names.json gives friendly titles and kinds (main/test/old). Files it doesn't know
@@ -286,7 +314,7 @@ function scan() {
   if (scanning) return scanning;
   if (Date.now() - scannedAt < 3000) return Promise.resolve();
   return (scanning = (async () => {
-    const next = new Map();
+    const next = new Map(), designs = [];
     const rules = JSON.parse(await readFile(NAMES, "utf8"));
     for (const root of ROOTS) {
       const files = [];
@@ -307,6 +335,7 @@ function scan() {
         groups.set(groupOf(file), [...(groups.get(groupOf(file)) || []), next.get(id)]);
       }
       if (root.depth === 1) await updateLayouts(files.filter((f) => /\.scad$/i.test(f)), root.dir).catch((e) => console.error("layouts", e.message));
+      if (root.depth === 1) designs.push([root.dir, files.filter((f) => /\.scad$/i.test(f))]);
       for (const [group, models] of groups) {
         await attachSlices(files.filter((f) => /\.gcode\.3mf$/i.test(f) && groupOf(f) === group), models);
       }
@@ -320,6 +349,7 @@ function scan() {
       else if (had.has(info.hash)) next.delete(id);
       else { had.add(info.hash); info.kind = "old"; }
     }
+    for (const [dir, scads] of designs) await attachTunes([...next.values()].filter((h) => h.file.startsWith(dir + path.sep)), scads, dir).catch((e) => console.error("tune", e.message));
     await keepVersions(found).catch((e) => console.error("versions", e.message));
     for (const { info } of next.values()) {
       const all = Object.hasOwn(versions, info.key) ? versions[info.key] : [];
@@ -514,6 +544,23 @@ http.createServer(async (req, res) => {
       if (how === "gzip") body = await gzip(body);
       res.writeHead(200, { "content-type": "application/octet-stream", "content-length": body.length, "cache-control": FOREVER, vary: "accept-encoding", ...(how && { "content-encoding": how }) });
       return res.end(req.method === "HEAD" ? undefined : body);
+    }
+    const [, tuneId, form] = url.pathname.match(/^\/api\/tune\/([0-9a-f]{16})\.(mesh|stl)$/) || [];
+    if (tuneId) {
+      if (!index.has(tuneId)) await scan();
+      const hit = index.get(tuneId), say = (code, text) => send(code, "text/plain; charset=utf-8", text);
+      if (!hit?.info.tune) return say(404, "這個模型不能調整尺寸，請按「更新」");
+      const values = readValues(hit.info.tune, url.searchParams);
+      if (!values) return say(400, "尺寸超出可以調整的範圍");
+      let made;
+      try { made = await tuned(hit, values); } catch (e) { if (e instanceof Refused) return say(422, e.message); throw e; }
+      if (!made) return say(429, "正在產生其他尺寸，請稍後再試");
+      if (form === "stl") {
+        const name = [hit.info.stem, ...Object.entries(values).map(([k, v]) => `${k}${v}`)].join("_") + ".stl";
+        return res.writeHead(200, { "content-type": "model/stl", "content-length": made.stl.length, "content-disposition": attachment(name) }).end(made.stl);
+      }
+      const how = encodingFor(req), body = how === "br" ? await brotli(made.mesh, 5) : how ? await gzip(made.mesh) : made.mesh;
+      return res.writeHead(200, { "content-type": "application/octet-stream", "content-length": body.length, vary: "accept-encoding", ...(how && { "content-encoding": how }) }).end(body);
     }
     const sliceId = url.pathname.match(/^\/api\/slice\/([0-9a-f]{16})$/)?.[1];
     if (sliceId) {

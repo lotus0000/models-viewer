@@ -35,6 +35,14 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 - 只同步位置。零件形狀仍來自 STL，改設計後要重新匯出 STL。
 - 色卡盒的設計檔沒有組裝圖，盒蓋位置照 `generate_swatch_box.py` 的公式，用 `swatch_box.scad` 的尺寸計算。兩個檔案的尺寸要一致。
 
+## 調整尺寸
+
+- `tune.json` 列出哪些模型可以調哪些數字、範圍、間隔，以及對應設計檔的變數。目前的數字直接從設計檔讀，不用另外維護。
+- 放開滑桿時，`tune.mjs` 用專案的 OpenSCAD 設計在暫存資料夾產生零件（約 0.1 秒），檢查是否封閉、一整塊、貼平底部、在印表機範圍內，以及 `empty` 指定的形狀沒有體積（例如鍵槽沒有切進手把槽）。
+- 不改專案，也不留檔案；網址帶著數字，下載時重新產生。每個瀏覽器記得自己上次的數字。
+- 只接受範圍內、符合間隔的數字，一次只算一個，最多排 6 個。
+- 確定的數字仍要寫回設計檔再重新匯出和切片。`MODELS_TUNE` 可改位置，測試時用。
+
 ## 測試
 
 `npm test` 會在暫存資料夾開一份假的網站，檢查伺服器、模型轉檔、組裝同步，並用隱藏的 Chrome 操作網頁（含手機版面），不會動到正式資料。執行一次 `git config core.hooksPath .githooks` 後，每次 push 前會自動測試。
@@ -49,7 +57,7 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 - 點資料夾：顯示整個資料夾的任務。
 - 「看全部」：顯示所有任務。
 
-正式環境由 LaunchAgent `com.lotus.models-viewer` 執行。改 `server.mjs` 後（或 `mesh.mjs`、`layouts.mjs`）要重新啟動；改 `public/` 或 `layouts/` 不用。`package.json` 的 `start` 帶有省記憶體的參數，LaunchAgent 用同一組。
+正式環境由 LaunchAgent `com.lotus.models-viewer` 執行。改 `server.mjs` 後（或 `mesh.mjs`、`layouts.mjs`、`tune.mjs`）要重新啟動；改 `public/` 或 `layouts/` 不用。`package.json` 的 `start` 帶有省記憶體的參數，LaunchAgent 用同一組。
 
 ## Lumina 疊色
 

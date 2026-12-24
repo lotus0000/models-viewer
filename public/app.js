@@ -144,8 +144,8 @@ function loadGeometry(v) {
   return shape;
 }
 async function fetchGeometry(v) {
-  const r = await fetch("/api/mesh/" + v);
-  if (!r.ok) throw new Error(r.status === 404 ? "檔案已更新或不存在，請按「更新」" : "伺服器錯誤 " + r.status);
+  const r = await fetch("/api/" + (v.startsWith("tune/") ? v : "mesh/" + v));
+  if (!r.ok) throw new Error(v.startsWith("tune/") && r.status < 500 ? await r.text() : r.status === 404 ? "檔案已更新或不存在，請按「更新」" : "伺服器錯誤 " + r.status);
   const buffer = await r.arrayBuffer(), [count, triangles] = new Uint32Array(buffer, 0, 2), end = 8 + count * 12;
   const points = new Float32Array(buffer, 8, count * 3), order = new (count > 65535 ? Uint32Array : Uint16Array)(buffer, end, triangles * 3);
   const p = new Float32Array(triangles * 9);
@@ -430,9 +430,11 @@ function put(group) {
 }
 
 // Compare with an earlier version: green is surface only the current one has, red is surface it lost.
-async function compare(m, v, out) {
+const WORDS = { names: ["差異", "只看新版", "只看舊版"], same: "形狀沒有差異", differ: "綠色：新版才有的表面，紅色：已移除的表面" };
+async function compare(m, v, out, words = WORDS) {
   const mine = ++token;
-  out.replaceChildren(el("small", { textContent: "比較中…" }));
+  for (const x of info.querySelectorAll(".compare")) x.replaceChildren();
+  out.replaceChildren(el("small", { textContent: words === WORDS ? "比較中…" : "產生中…" }));
   try {
     const [now, old, { area, split, volume }] = await Promise.all([loadGeometry(m.v), loadGeometry(v.id), import("/compare.js")]);
     if (mine !== token) return;
@@ -460,8 +462,8 @@ async function compare(m, v, out) {
       for (const x of buttons) x.setAttribute("aria-current", x.value === mode);
       tint(group, color);
     };
-    const buttons = [["diff", "差異"], ["new", "只看新版"], ["old", "只看舊版"]].map(([value, textContent]) =>
-      el("button", { value, textContent, onclick: () => { show(value); clearPoints(); applyCut(); } }));
+    const buttons = ["diff", "new", "old"].map((value, i) =>
+      el("button", { type: "button", value, textContent: words.names[i], onclick: () => { show(value); clearPoints(); applyCut(); } }));
     show("diff");
     arrange(group, false);
     put(group);
@@ -469,13 +471,49 @@ async function compare(m, v, out) {
     const va = volume(a) / 1000, vb = volume(b) / 1000, change = area(added.changed) + area(lost.changed);
     const dims = (s) => `${cm(s.x)} × ${cm(s.y)} × ${cm(s.z)}`;
     out.replaceChildren(...[
-      change < 0.01 ? "形狀沒有差異" : "綠色：新版才有的表面，紅色：已移除的表面",
+      change < 0.01 ? words.same : words.differ,
       dims(sa) === dims(sb) ? "外框尺寸沒變" : `外框 ${dims(sb)} → ${dims(sa)} cm`,
       `體積 ${vb.toFixed(2)} → ${va.toFixed(2)} cm³（${va >= vb ? "+" : ""}${((va / vb - 1) * 100).toFixed(1)}%）`,
     ].map((textContent) => el("small", { textContent })), ...buttons);
+    return true;
   } catch (e) {
-    if (mine === token) out.replaceChildren(el("small", { className: "warn", textContent: `無法比較：${e.message}` }));
+    if (mine === token) out.replaceChildren(el("small", { className: "warn", textContent: words === WORDS ? `無法比較：${e.message}` : e instanceof TypeError ? "連線失敗，登入可能已過期，請重新整理" : e.message }));
   }
+}
+// Try other sizes: letting go of a slider makes the shape on the Mac and shows it against the current one.
+// The project is never changed. The last numbers stay in this browser.
+const TRIED = { names: ["差異", "只看調整後", "只看原本"], same: "和原本一樣", differ: "綠色：調整後才有的表面，紅色：已移除的表面" };
+let tuneOpen = false;
+function tuneInfo(m) {
+  if (!m.tune) return [];
+  const { controls, note, design } = m.tune, out = el("div", { className: "compare" }), save = el("div"), key = "tune:" + m.id;
+  let last = {};
+  try { last = JSON.parse(store.get(key)) || {}; } catch { /* start from the design */ }
+  const show = (c, v) => `${Number(v).toFixed(c.step < 0.1 ? 2 : 1)} mm`;
+  const rows = controls.map((c) => {
+    const value = el("output"), at = el("input", { type: "range", min: c.min, max: c.max, step: c.step });
+    at.value = last[c.id] ?? c.value;
+    at.setAttribute("aria-label", c.label);
+    at.oninput = () => { value.textContent = show(c, at.value); };
+    at.oninput();
+    at.onchange = apply;
+    return { c, at, box: el("label", {}, el("span", { textContent: c.label }), value, at, el("small", { textContent: `原本 ${show(c, c.value)}。${c.hint}` })) };
+  });
+  async function apply() {
+    const values = Object.fromEntries(rows.map(({ c, at }) => [c.id, String(Number(at.value))])), query = new URLSearchParams(values);
+    store.set(key, JSON.stringify(values));
+    save.replaceChildren();
+    if (rows.every(({ c, at }) => Number(at.value) === c.value)) { out.replaceChildren(); return reset(); }
+    if (await compare({ ...m, v: `tune/${m.id}.mesh?${query}&design=${design}` }, { id: m.v }, out, TRIED)) {
+      save.replaceChildren(el("a", { href: `/api/tune/${m.id}.stl?${query}`, textContent: "下載調整後的 STL", download: "" }), el("button", { type: "button", textContent: "回到原本", onclick: reset }));
+    }
+  }
+  function reset() { store.set(key, "{}"); open(m); }
+  const box = el("details", { className: "tune", open: tuneOpen }, el("summary", { textContent: "調整尺寸" }),
+    ...(note ? [el("small", { textContent: note })] : []), ...rows.map((r) => r.box),
+    ...(rows.some(({ c, at }) => Number(at.value) !== c.value) ? [el("button", { type: "button", textContent: "套用上次的數字", onclick: (e) => { e.target.remove(); apply(); } })] : []), out, save);
+  box.ontoggle = (e) => { e.stopPropagation(); tuneOpen = box.open; };
+  return [box];
 }
 function versionInfo(m) {
   if (!m.versions?.length) return [el("small", { textContent: "還沒有舊版可比較，之後有更新會自動保留" })];
@@ -494,7 +532,7 @@ function showInfo(m) {
     el("summary", {}, el("strong", {}, `${m.title}｜${m.label}${m.kind === "main" ? "" : "｜" + KINDS[m.kind]}`, el("i"))),
     el("small", { hidden: m.picture === "png", textContent: `長 ${cm(s.x, 2)} × 寬 ${cm(s.y, 2)} × 高 ${cm(s.z, 2)} cm` }),
     ...(m.parts ? partInfo(m) : [el("small", { className: "path", textContent: `${m.source} · ${m.file}` }),
-      ...(m.picture ? pictureInfo(m) : [...printInfo(m), ...versionInfo(m)]), printsButton(m)]));
+      ...(m.picture ? pictureInfo(m) : [...printInfo(m), ...versionInfo(m), ...tuneInfo(m)]), printsButton(m)]));
   box.ontoggle = () => store.set("infoOpen", box.open ? "1" : "0");
   info.replaceChildren(box);
 }
@@ -883,7 +921,7 @@ function refresh() {
     else if (was && now.v !== was.v) say("這個模型有新版", now);
     else if (was && shown && !now.parts && JSON.stringify(now) !== JSON.stringify(was)) {
       openModel = now;
-      if (!info.querySelector(".compare")?.childNodes.length) showInfo(now); // not while comparing versions
+      if (![...info.querySelectorAll(".compare")].some((x) => x.childNodes.length)) showInfo(now); // not while comparing versions
     }
     const m = printsOf && models.find((x) => x.id === printsOf);
     if (m && printsBox.open) showRecords(m);

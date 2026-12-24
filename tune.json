@@ -1,0 +1,20 @@
+[
+  { "project": "gaming-drawer-organizer", "scad": "main.scad",
+    "controls": {
+      "clearance": { "label": "連接鍵間隙", "variable": "connector_clearance", "from": "config.scad", "min": 0.2, "max": 0.6, "step": 0.05,
+        "hint": "兩側加起來的總間隙。太緊就加大，太鬆就減小。相鄰的托架要用同一個數字。" },
+      "pad": { "label": "手把支撐高度", "variable": "rear_pad_height", "from": "modules/contour.scad", "min": 7, "max": 26, "step": 0.5,
+        "hint": "從托架底面算起。量到的卡片疊高加 3 就是這個數字。" },
+      "test": { "label": "連接鍵間隙", "variable": "test_clearance", "value": 0.4, "min": 0.2, "max": 0.6, "step": 0.05,
+        "hint": "兩側加起來的總間隙。同一個數字印 2 件對拼。調整過的試印件側面沒有記號，印好請自己寫上數字。" } },
+    "models": {
+      "dualsense_contour_168": { "controls": ["clearance", "pad"], "set": { "part": "dualsense" }, "empty": { "scad": "modules/contour_tray.scad", "set": { "kind": "dualsense", "part": "port_wall" } } },
+      "switch_pro_contour_168": { "controls": ["clearance", "pad"], "set": { "part": "switch_pro" }, "empty": { "scad": "modules/contour_tray.scad", "set": { "kind": "switch_pro", "part": "port_wall" } } },
+      "switch2_pro_contour_168": { "controls": ["clearance", "pad"], "set": { "part": "switch2_pro" }, "empty": { "scad": "modules/contour_tray.scad", "set": { "kind": "switch2_pro", "part": "port_wall" } } },
+      "xbox_contour_168": { "controls": ["clearance", "pad"], "set": { "part": "xbox" }, "empty": { "scad": "modules/contour_tray.scad", "set": { "kind": "xbox", "part": "port_wall" } } },
+      "portal_contour_left": { "controls": ["clearance"], "set": { "part": "portal_left" } },
+      "portal_contour_right": { "controls": ["clearance"], "set": { "part": "portal_right" } },
+      "connector_test_half_040": { "controls": ["test"], "scad": "tests/connector_half_test.scad", "set": { "test_marks": 0 } },
+      "connector": { "controls": [], "note": "間隙做在托架的槽裡，連接鍵不用改。請打開托架或「接縫試印 間隙 0.40」來調整。" }
+    } }
+]

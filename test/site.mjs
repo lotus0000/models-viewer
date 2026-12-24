@@ -30,10 +30,16 @@ export async function site() {
   await put("layouts/marker.scad", "module viewer_marker(i) { cube([is_num(i) ? 900001 + i : 900000, 7, 7]); }");
   await put("layouts/demo.scad", "include <demo/design.scad>\ninclude <marker.scad>\nmodule base() { viewer_marker(0); }\nmodule lid() { viewer_marker(1); }");
   await put("layouts/layouts.json", JSON.stringify([{ id: "asm-demo", title: "demo", scad: "demo.scad", source: "demo", parts: { base: "base", lid: "lid" } }]));
+  // "block" is a box with a post, whose height and hole may be changed on the page.
+  await put("projects/demo/block.scad", block);
+  await put("projects/demo/block.stl", box(20, 20, 10), 120);
+  await put("tune.json", JSON.stringify([{ project: "demo", scad: "block.scad",
+    controls: { tall: { label: "高度", variable: "tall", from: "block.scad", min: 5, max: 200, step: 0.5, hint: "提示" }, hole: { label: "孔", variable: "hole", from: "block.scad", min: 0, max: 30, step: 0.05, hint: "提示" } },
+    models: { block: { controls: ["tall", "hole"], set: { part: "block" }, empty: { scad: "block.scad", set: { part: "thin" } } } } }]));
   let log = "";
   const start = async () => {
     const p = spawn(process.execPath, [path.join(import.meta.dirname, "..", "server.mjs")], { env: { ...process.env, MODELS_PORT: port, MODELS_CONFIG: path.join(dir, "config.json"),
-      MODELS_LAYOUTS: path.join(dir, "layouts"), MODELS_VERSIONS: path.join(dir, "versions"), MODELS_PRINTLOG: path.join(dir, "printlog"), MODEL_TASKS_FILE: path.join(dir, "tasks.jsonl") } });
+      MODELS_LAYOUTS: path.join(dir, "layouts"), MODELS_TUNE: path.join(dir, "tune.json"), MODELS_VERSIONS: path.join(dir, "versions"), MODELS_PRINTLOG: path.join(dir, "printlog"), MODEL_TASKS_FILE: path.join(dir, "tasks.jsonl") } });
     for (const s of [p.stdout, p.stderr]) s.on("data", (d) => { log += d; });
     for (let i = 0; !log.includes("listening"); i++) { if (i > 100) throw new Error("server did not start: " + log); await new Promise((r) => setTimeout(r, 100)); }
     return p;
@@ -45,6 +51,13 @@ export async function site() {
     models: async () => (await fetch(url + "/api/models")).json(),
     async close() { await stop(); await rm(dir, { recursive: true, force: true }); } };
 }
+export const block = `tall = 10; // the height
+hole = 0;
+part = "block";
+assert(tall <= 190, "too tall");
+if (part == "thin") { if (hole > 8 && hole < 12) cube(1); }
+else difference() { cube([20, 20, tall]); if (hole > 0) translate([10 - hole / 2, -1, 2]) cube([hole, 22, hole > 14 ? 1 : 400]); if (hole > 12 && hole < 14) translate([-1, -1, 2]) cube([22, 22, 1]); }
+`;
 // The lid is modelled standing up for printing, and lies flat on the base when assembled.
 export const design = (height, more = "") => `part = "assembly";
 module base() { cube([40, 30, 5]); }

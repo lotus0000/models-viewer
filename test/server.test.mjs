@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { readdir } from "node:fs/promises";
 import { get } from "node:http";
 import { after, before, test } from "node:test";
-import { box, design, nextScan, site } from "./site.mjs";
+import { block, box, design, nextScan, site } from "./site.mjs";
+import { pack } from "../mesh.mjs";
+import { volume } from "../tune.mjs";
 
 let s;
 before(async () => { s = await site(); });
@@ -99,4 +102,32 @@ test("print records and tasks are saved, and a record can be deleted", async () 
   assert.equal((await fetch(`${s.url}/api/photo/${e.photos[0]}.jpg`)).status, 404);
   assert.equal((await post("/api/tasks", { title: "測試任務", project: "demo" })).status, 200);
   assert.equal((await (await fetch(s.url + "/api/tasks")).json()).at(-1).title, "測試任務");
+});
+test("sizes can be tried without changing the project", async () => {
+  const get = async () => (await s.models()).models.find((m) => m.stem === "block");
+  const m = await get(), url = (q, form = "stl") => `/api/tune/${m.id}.${form}?${q}`, before = await readdir(s.dir + "/projects/demo");
+  assert.deepEqual(m.tune.controls.map((c) => [c.id, c.value]), [["tall", 10], ["hole", 0]]);
+  assert.equal((await base()).tune, undefined);
+  const stl = await raw(url("tall=12.5&hole=0"));
+  assert.equal(stl.status, 200);
+  assert.match(stl.headers["content-disposition"], /block_tall12\.5_hole0\.stl/);
+  assert.ok(Math.abs(volume(pack(stl.body)) - 20 * 20 * 12.5) < 0.1);
+  const mesh = await fetch(s.url + url("tall=12.5&hole=0", "mesh"));
+  assert.ok(Buffer.from(await mesh.arrayBuffer()).equals(pack(stl.body)));
+  for (const q of ["", "tall=12.5", "tall=4&hole=0", "tall=201&hole=0", "tall=12.3&hole=0", "tall=1e1&hole=0", "tall=10;cube(9)&hole=0", "tall=-5&hole=0", "tall=NaN&hole=0"]) assert.equal((await raw(url(q))).status, 400, q);
+  for (const [q, why] of [["tall=195&hole=0", /限制/], ["tall=185&hole=0", /超出印表機/], ["tall=10&hole=10", /壁太薄/], ["tall=10&hole=13", /斷成幾塊/]]) {
+    const r = await raw(url(q));
+    assert.equal(r.status, 422, q);
+    assert.match(r.body.toString(), why);
+  }
+  assert.equal((await raw(`/api/tune/${(await base()).id}.stl?tall=10&hole=0`)).status, 404);
+  const many = await Promise.all(Array.from({ length: 12 }, (_, i) => raw(url(`tall=${20 + i}&hole=0`))));
+  assert.deepEqual([...new Set(many.map((r) => r.status))].sort(), [200, 429]);
+  assert.equal((await raw(url("tall=11&hole=0"))).status, 200);
+  assert.deepEqual(await readdir(s.dir + "/projects/demo"), before);
+  await nextScan();
+  await s.put("projects/demo/block.scad", block.replace("tall = 10", "tall = 14"), 20);
+  const now = await get();
+  assert.equal(now.tune.controls[0].value, 14);
+  assert.notEqual(now.tune.design, m.tune.design);
 });

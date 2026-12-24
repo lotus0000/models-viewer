@@ -79,7 +79,7 @@ test("keys: next model, views, section, measure, search", { skip }, async () => 
   await page.keyboard.type("lid");
   await until(() => document.querySelectorAll("#list button").length === 1);
   await page.keyboard.press("Escape");
-  await until(() => document.querySelectorAll("#list button").length === 3);
+  await until(() => document.querySelectorAll("#list button").length === 4);
 });
 test("measuring two points gives a distance", { skip }, async () => {
   await choose("base");
@@ -104,6 +104,26 @@ test("the refresh button brings new versions, moved parts and lets versions be c
   await choose("組裝圖");
   await shows("高 1.00 cm");
 });
+test("a slider makes the new size, offers it as a file, and goes back", { skip }, async () => {
+  const slide = (n, to) => page.evaluate((k, v) => { const e = document.querySelectorAll(".tune input")[k]; e.value = v; e.dispatchEvent(new Event("input")); e.dispatchEvent(new Event("change")); }, n, to);
+  await choose("block");
+  await shows("高 1.00 cm");
+  assert.deepEqual(await page.$$eval(".tune output", (o) => o.map((x) => x.textContent)), ["10.0 mm", "0.00 mm"]);
+  await page.click(".tune summary");
+  await slide(0, 15);
+  await shows("外框 2.000 × 2.000 × 1.000 → 2.000 × 2.000 × 1.500 cm");
+  assert.match(await page.$eval(".tune a", (a) => a.getAttribute("href")), /^\/api\/tune\/[0-9a-f]{16}\.stl\?tall=15&hole=0$/);
+  await slide(1, 10);
+  await shows("壁太薄");
+  assert.equal(await page.$(".tune a"), null);
+  await slide(1, 0);
+  await until(() => document.querySelector(".tune a"));
+  await page.evaluate(() => [...document.querySelectorAll(".tune button")].find((b) => b.textContent === "回到原本").click());
+  await until(() => document.querySelector(".tune output").textContent === "10.0 mm" && !document.querySelector(".tune a"));
+  await choose("組裝圖");
+  await shows("高 1.00 cm");
+  assert.equal(await page.$(".tune"), null);
+});
 test("double click on a part opens it", { skip }, async () => {
   const { x, y, width, height } = await (await page.$("canvas")).boundingBox();
   await page.mouse.click(x + width / 2, y + height / 2, { count: 2 });
@@ -114,6 +134,12 @@ test("on a phone the details start closed and nothing sticks out", { skip }, asy
   assert.equal(await phone.$eval("#info details", (d) => d.open), false);
   assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   assert.equal(await drawn(phone), true);
+  // Every button for a tried size stays above the toolbar.
+  await phone.evaluate(() => [...document.querySelectorAll("#list button")].find((b) => b.innerText.startsWith("block")).click());
+  await phone.waitForFunction(() => document.querySelector(".tune"));
+  await phone.evaluate(() => { document.querySelector("#info details").open = true; document.querySelector(".tune").open = true; const e = document.querySelector(".tune input"); e.value = 15; e.dispatchEvent(new Event("change")); });
+  await phone.waitForFunction(() => document.querySelector(".tune a"));
+  assert.equal(await phone.evaluate(() => document.querySelector(".tune").getBoundingClientRect().bottom < document.querySelector("#bar").getBoundingClientRect().top), true);
   await phone.close();
 });
 test("without a connection the button says so", { skip }, async () => {
