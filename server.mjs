@@ -242,7 +242,7 @@ http.createServer(async (req, res) => {
       const s = hit && await stat(hit.file).catch(() => null);
       if (!s) return send(404, "text/plain", "not found");
       if (!url.searchParams.has("download")) {
-        return sendCached(req, res, "model/stl", hit.file, `${s.size}:${s.mtimeMs}`, () => readFile(hit.file));
+        return await sendCached(req, res, "model/stl", hit.file, `${s.size}:${s.mtimeMs}`, () => readFile(hit.file));
       }
       res.writeHead(200, { "content-type": "model/stl", "content-length": s.size, "content-disposition": attachment(path.basename(hit.file)) });
       return createReadStream(hit.file).on("error", () => res.destroy()).pipe(res);
@@ -256,17 +256,18 @@ http.createServer(async (req, res) => {
       res.writeHead(200, { "content-type": "model/3mf", "content-length": s.size, "content-disposition": attachment(path.basename(file)) });
       return createReadStream(file).on("error", () => res.destroy()).pipe(res);
     }
-    const lib = url.pathname.startsWith(LIB) && LIB_FILES[url.pathname.slice(LIB.length)];
+    const name = url.pathname.startsWith(LIB) ? url.pathname.slice(LIB.length) : "";
+    const lib = Object.hasOwn(LIB_FILES, name) && LIB_FILES[name];
     if (lib) {
       res.setHeader("cache-control", "private, max-age=31536000, immutable");
       // The page's CSP allows no inline import map, so point "three" at our copy here.
-      return sendCached(req, res, TYPES[".js"], url.pathname, LIB, async () =>
+      return await sendCached(req, res, TYPES[".js"], url.pathname, LIB, async () =>
         (await readFile(path.join(THREE_DIR, lib), "utf8")).replaceAll("from 'three'", "from './three.module.js'"));
     }
     const rel = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
     if (!/^(index\.html|app\.js)$/.test(rel)) return send(404, "text/plain", "not found");
     const file = path.join(PUBLIC, rel), s = await stat(file);
-    return sendCached(req, res, TYPES[path.extname(rel)], file, `${s.size}:${s.mtimeMs}:${LIB}`, async () =>
+    return await sendCached(req, res, TYPES[path.extname(rel)], file, `${s.size}:${s.mtimeMs}:${LIB}`, async () =>
       (await readFile(file, "utf8")).replaceAll("/lib/three/", LIB));
   } catch (e) {
     console.error(new Date().toISOString(), req.url, e.message);
