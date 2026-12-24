@@ -121,17 +121,21 @@ paint();
 
 const time = (s) => { const min = Math.round(s.seconds / 60), h = Math.floor(min / 60); return `${h ? h + " 小時 " : ""}${min % 60} 分`; };
 function printInfo(m) {
-  const link = (href, text) => Object.assign(document.createElement("a"), { href, textContent: text, download: "" });
-  const line = (text, warn) => Object.assign(document.createElement("small"), { textContent: text, className: warn ? "warn" : "" });
-  const stl = link(`/api/model/${m.id}?download`, "下載 STL");
-  if (!m.slices.length) return [line("還沒有切片檔，無法估計列印時間"), stl];
-  const s = m.slices[0], many = m.slices.length > 1;
-  return [
+  const line = (textContent, warn) => el("small", { textContent, className: warn ? "warn" : "" });
+  const [s] = m.slices, many = m.slices.length > 1;
+  if (!s) return [line("還沒有切片檔，無法估計列印時間")];
+  return [el("div", { className: "facts" },
     ...m.slices.map((x) => line(`${x.copies > 1 || many ? x.copies + " 件：" : ""}列印約 ${time(x)} · ${x.grams < 10 ? x.grams.toFixed(1) : x.grams.toFixed(0)} g ${x.filament}`)),
     line(`${s.walls} 層壁 · ${s.bottoms} 層底 · 層高 ${s.layer} mm · ${s.support ? "要支撐" : "免支撐"} · ${s.printer} · ${s.plate}`),
-    ...(m.slices.some((x) => x.stale) ? [line("切片檔比模型舊，請重新切片再印", true)] : []),
-    stl, ...m.slices.map((x) => link(`/api/slice/${x.id}`, `下載${x.stale ? "舊" : ""}切片檔${x.copies > 1 || many ? `（${x.copies} 件）` : ""}`)),
-  ];
+    ...(m.slices.some((x) => x.stale) ? [line("切片檔比模型舊，請重新切片再印", true)] : []))];
+}
+// Every button of a model in one block; the file you print from comes first.
+function actions(m) {
+  const many = m.slices.length > 1;
+  const links = m.picture
+    ? [m.print && [`/api/picture/${m.id}.print`, "下載列印檔"], m.slices[0] && [`/api/picture/${m.id}.gcode`, "下載切片檔"]].filter(Boolean)
+    : [...m.slices.map((x) => [`/api/slice/${x.id}`, `下載${x.stale ? "舊" : ""}切片檔${x.copies > 1 || many ? `（${x.copies} 件）` : ""}`, x.stale]), [`/api/model/${m.id}?download`, "下載 STL"]];
+  return el("div", { className: "acts" }, ...links.map(([href, textContent, stale], i) => el("a", { href, textContent, download: "", className: i || stale ? "" : "main" })), ...printsButton(m));
 }
 
 // Shapes already loaded stay in memory, so going back to a model or opening an assembly is instant.
@@ -339,7 +343,7 @@ function applyCut() {
 }
 const changeCut = (change) => { Object.assign(cut, change); clearPoints(); applyCut(); };
 // On a phone the details would cover the model.
-const makeRoom = () => { const box = info.querySelector("details"); if (box && innerWidth <= 700) box.open = false; };
+const makeRoom = () => { const box = info.querySelector("details"); if (box && innerWidth < 1100) box.open = false; };
 $("#section").onclick = () => { changeCut({ on: !cut.on }); if (cut.on) makeRoom(); };
 $("#cutflip").onclick = () => changeCut({ flip: !cut.flip });
 let sliding = 0;
@@ -531,14 +535,22 @@ function versionInfo(m) {
 
 let openSize = null, openModel = null;
 function showInfo(m) {
-  const s = openSize;
-  const box = el("details", { open: (store.get("infoOpen") ?? (innerWidth > 700 ? "1" : "0")) === "1" },
-    el("summary", {}, el("strong", {}, `${m.title}｜${m.label}${m.kind === "main" ? "" : "｜" + KINDS[m.kind]}`, el("i"))),
-    el("small", { hidden: m.picture === "png", textContent: `長 ${cm(s.x, 2)} × 寬 ${cm(s.y, 2)} × 高 ${cm(s.z, 2)} cm` }),
-    ...(m.parts ? partInfo(m) : [el("small", { className: "path", textContent: `${m.source} · ${m.file}` }),
-      ...(m.picture ? pictureInfo(m) : [...printInfo(m), ...versionInfo(m), ...tuneInfo(m)]), printsButton(m)]));
-  box.ontoggle = () => store.set("infoOpen", box.open ? "1" : "0");
+  const s = openSize, wide = innerWidth >= 1100;
+  const gap = (textContent) => el("s", { textContent });
+  const side = (name, mm) => el("span", {}, name + " ", el("b", { textContent: cm(mm, 2) }));
+  const skip = (textContent) => el("i", { hidden: true, textContent }); // read as text, not shown
+  const dims = el("div", { className: "dims", hidden: m.picture === "png" }, side("長", s.x), skip(" × "), side("寬", s.y), skip(" × "), side("高", s.z), skip(" cm"));
+  const box = el("details", { open: (store.get("infoOpen") ?? (wide ? "1" : "0")) === "1" },
+    el("summary", {}, el("strong", {}, el("small", { textContent: m.title }), gap("｜"), m.label, ...(m.kind === "main" ? [] : [gap("｜"), KINDS[m.kind]]), el("i"))),
+    el("div", { className: "body" }, dims,
+      ...(m.parts ? partInfo(m) : [
+        ...(m.picture ? pictureInfo(m) : [...printInfo(m), actions(m), ...tuneInfo(m), ...versionInfo(m)]),
+        el("small", { className: "path", textContent: `${m.source} · ${m.file}` })])));
+  const place = () => document.body.classList.toggle("details", box.open);
+  box.ontoggle = () => { store.set("infoOpen", box.open ? "1" : "0"); place(); };
+  place();
   info.replaceChildren(box);
+  info.scrollTop = 0;
 }
 async function open(m) {
   const mine = ++token;
@@ -553,6 +565,7 @@ async function open(m) {
   // A picture alone has no real size, so there is nothing to measure or cut.
   const flat = m.picture === "png";
   $("#measure").hidden = $("#section").hidden = flat;
+  main.classList.toggle("fixed", Boolean(m.picture)); // pictures and figures have their own colours
   if (flat) { setMeasuring(false); cut.on = false; }
   apartBtn.setAttribute("aria-pressed", false);
   try {
@@ -574,14 +587,12 @@ async function open(m) {
 function pictureInfo(m) {
   const colors = el("div", { className: "inks" }, ...m.colors.map((c) => { const i = el("i", { title: c }); i.style.background = c; return i; }));
   const facts = [!m.figure && m.colors.length && `${m.colors.length} 種耗材`, m.layer && `層高 ${[m.layer].flat().join("／")} mm`, m.swaps && `換色 ${m.swaps} 次`].filter(Boolean);
-  const [s] = m.slices;
-  return [el("small", { textContent: facts.join(" · ") }), colors,
-    ...(s ? [el("small", { textContent: `列印約 ${time(s)} · ${s.grams.toFixed(0)} g ${s.filament} · ${s.printer} · ${s.plate}` })] : []),
-    ...(m.note ? [el("small", { textContent: m.note })] : []),
-    ...(m.steps?.length ? [el("details", { className: "steps", open: innerWidth > 700, ontoggle: (e) => e.stopPropagation() }, el("summary", { textContent: "列印步驟" }), el("ol", {}, ...m.steps.map((t) => el("li", { textContent: t }))))] : []),
-    ...(m.picture === "png" ? [el("small", { textContent: "這件作品沒有 3D 預覽，只顯示圖片" })] : []),
-    ...(m.print ? [el("a", { href: `/api/picture/${m.id}.print`, textContent: "下載列印檔", download: "" })] : []),
-    ...(s ? [el("a", { href: `/api/picture/${m.id}.gcode`, textContent: "下載切片檔", download: "" })] : [])];
+  const [s] = m.slices, line = (textContent) => el("small", { textContent });
+  const lines = [...(s ? [line(`列印約 ${time(s)} · ${s.grams.toFixed(0)} g ${s.filament} · ${s.printer} · ${s.plate}`)] : []), ...(facts.length ? [line(facts.join(" · "))] : []),
+    ...(m.picture === "png" ? [line("這件作品沒有 3D 預覽，只顯示圖片")] : [])];
+  return [...(m.colors.length ? [colors] : []), ...(lines.length ? [el("div", { className: "facts" }, ...lines)] : []),
+    ...(m.note ? [line(m.note)] : []), actions(m),
+    ...(m.steps?.length ? [el("details", { className: "steps", open: true, ontoggle: (e) => e.stopPropagation() }, el("summary", { textContent: "列印步驟" }), el("ol", {}, ...m.steps.map((t) => el("li", { textContent: t }))))] : [])];
 }
 function partInfo(m) {
   const buttons = m.parts.map((p) => {
@@ -591,7 +602,7 @@ function partInfo(m) {
   });
   return [el("small", { textContent: "點畫面上的零件看名稱，點下面的按鈕打開零件" }),
     ...(m.problem ? [el("small", { className: "warn", textContent: m.problem })] : []),
-    ...(m.missing.length ? [el("small", { className: "warn", textContent: `缺少 ${m.missing.length} 種零件：${m.missing.join("、")}` })] : []), ...buttons];
+    ...(m.missing.length ? [el("small", { className: "warn", textContent: `缺少 ${m.missing.length} 種零件：${m.missing.join("、")}` })] : []), el("div", { className: "parts" }, ...buttons)];
 }
 
 const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -776,8 +787,8 @@ const printsBox = $("#prints");
 let printsOf = null;
 function printsButton(m) {
   const last = m.log.at(-1);
-  return el("div", {}, el("button", { textContent: `列印紀錄${m.log.length ? `（${m.log.length}）` : ""}`, onclick: () => openPrints(m) }),
-    ...(last ? [el("small", { className: last.result === "good" ? "" : "warn", textContent: `最近一次：${RESULTS[last.result]}${last.v === m.v ? "" : "（印的是舊版）"}` })] : []));
+  return [el("button", { textContent: `列印紀錄${m.log.length ? `（${m.log.length}）` : ""}`, onclick: () => openPrints(m) }),
+    ...(last ? [el("small", { className: last.result === "good" ? "" : "warn", textContent: `最近一次：${RESULTS[last.result]}${last.v === m.v ? "" : "（印的是舊版）"}` })] : [])];
 }
 // Shrinking also drops the camera's location data.
 async function shrink(file) {

@@ -140,6 +140,8 @@ test("a figure keeps its own colours", { skip }, async () => {
   await shows("手辦｜小恐龍");
   assert.match(await text("#info"), /長 4\.00 × 寬 3\.00 × 高 2\.00 cm/);
   assert.doesNotMatch(await text("#info"), /耗材/);
+  assert.equal(await page.$eval("#colorbtn", (b) => b.offsetParent === null), true); // its colours are fixed
+  assert.equal(await page.evaluate(() => document.querySelector("canvas").getBoundingClientRect().right <= document.querySelector("#info").getBoundingClientRect().left), true);
   assert.deepEqual(await page.$$eval("#info .steps li", (l) => l.map((x) => x.textContent)), ["先印第 1 盤", "再印第 2 盤"]);
   await choose("組裝圖");
   await shows("高 1.00 cm");
@@ -162,12 +164,16 @@ test("on a phone the details start closed and nothing sticks out", { skip }, asy
   assert.equal(await phone.$eval("#info details", (d) => d.open), false);
   assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   assert.equal(await drawn(phone), true);
-  // Every button for a tried size stays above the toolbar.
+  // The details stay above the toolbar, and scrolling them reaches every button for a tried size.
   await phone.evaluate(() => [...document.querySelectorAll("#list button")].find((b) => b.innerText.startsWith("block")).click());
   await phone.waitForFunction(() => document.querySelector(".tune"));
   await phone.evaluate(() => { document.querySelector("#info details").open = true; document.querySelector(".tune").open = true; const e = document.querySelector(".tune input"); e.value = 15; e.dispatchEvent(new Event("change")); });
   await phone.waitForFunction(() => document.querySelector(".tune a"));
-  assert.equal(await phone.evaluate(() => document.querySelector(".tune").getBoundingClientRect().bottom < document.querySelector("#bar").getBoundingClientRect().top), true);
+  assert.equal(await phone.evaluate(() => {
+    const card = document.querySelector("#info"), box = (s) => document.querySelector(s).getBoundingClientRect();
+    card.scrollTop = card.scrollHeight;
+    return box(".tune").bottom <= box("#info").bottom && box("#info").bottom < box("#bar").top;
+  }), true);
   await phone.close();
 });
 test("without a connection the button says so", { skip }, async () => {
