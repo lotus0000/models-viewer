@@ -4,7 +4,7 @@ import { STLLoader } from "/lib/three/STLLoader.js";
 
 const $ = (s) => document.querySelector(s);
 const main = $("main"), info = $("#info"), list = $("#list"), q = $("#q");
-let models = [], current = null, mesh = null, radius = 100, token = 0;
+let models = [], current = null, shown = null, radius = 100, token = 0;
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -30,16 +30,20 @@ new ResizeObserver(() => {
 }).observe(main);
 
 const VIEWS = { iso: [1, -1.3, 0.9], top: [0, -0.001, 1], front: [0, -1, 0], side: [1, 0, 0] };
-function view(name) {
+function fit(direction) {
   const fov = THREE.MathUtils.degToRad(camera.fov) / 2;
   const half = Math.min(fov, Math.atan(Math.tan(fov) * camera.aspect));
   controls.target.set(0, 0, 0);
-  camera.position.set(...VIEWS[name]).setLength((radius / Math.sin(half)) * 1.1);
+  camera.position.copy(direction).setLength((radius / Math.sin(half)) * 1.1);
   camera.near = radius / 100;
   camera.far = radius * 100;
   camera.updateProjectionMatrix();
   controls.update();
   draw();
+}
+function view(name) {
+  const own = name === "front" && models.find((m) => m.id === current)?.front;
+  fit(new THREE.Vector3(...(own || VIEWS[name])));
 }
 for (const b of document.querySelectorAll("#bar [data-v]")) b.onclick = () => view(b.dataset.v);
 
@@ -77,6 +81,11 @@ function pick(value) {
   store.set("color", value);
   paint();
 }
+// In an assembly each kind of part gets its own shade of the chosen colour.
+const SHADES = [1, 0.7, 0.85, 0.55];
+function tint(group, value) {
+  for (const x of group.children) x.material.color.set(value).multiplyScalar(SHADES[x.userData.kind % SHADES.length]);
+}
 function paint() {
   const value = color;
   colorBtn.firstChild.style.background = value;
@@ -86,7 +95,9 @@ function paint() {
   const c = new THREE.Color(value);
   // Dark parts get a lighter backdrop so their edges stay visible.
   scene.background.set(0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b < 0.06 ? 0x59626c : 0x1b1e22);
-  if (mesh) mesh.material.color.copy(c);
+  if (shown) tint(shown, value);
+  document.body.style.setProperty("--model", value);
+  document.body.style.setProperty("--back", "#" + scene.background.getHexString());
   draw();
 }
 
@@ -107,34 +118,113 @@ function printInfo(m) {
   ];
 }
 
+async function loadGeometry(m) {
+  const r = await fetch("/api/model/" + m.id);
+  if (!r.ok) throw new Error(r.status === 404 ? "檔案已不存在，請重新整理" : "伺服器錯誤 " + r.status);
+  const geo = new STLLoader().parse(await r.arrayBuffer());
+  geo.computeBoundingBox();
+  if (!(geo.boundingBox.getSize(new THREE.Vector3()).length() > 0)) throw new Error("模型是空的");
+  return geo;
+}
+// One group for a single model or a whole assembly.
+const ALONE = [{ at: [0, 0, 0], rot: [0, 0, 0], apart: [0, 0, 0] }];
+async function build(m) {
+  const parts = m.parts || [{ model: m, places: ALONE }];
+  const geos = await Promise.all(parts.map((p) => loadGeometry(p.model)));
+  const group = new THREE.Group();
+  parts.forEach((p, kind) => {
+    for (const place of p.places) {
+      const x = new THREE.Mesh(geos[kind], new THREE.MeshStandardMaterial({ roughness: 0.65, side: THREE.DoubleSide }));
+      x.rotation.set(...place.rot.map(THREE.MathUtils.degToRad));
+      x.userData = { kind, place, model: p.model };
+      group.add(x);
+    }
+  });
+  arrange(group, false);
+  return group;
+}
+// Put the parts together or apart, centre the result, and return its size.
+function arrange(group, apart) {
+  group.position.set(0, 0, 0);
+  for (const x of group.children) x.position.set(...x.userData.place.at.map((v, i) => v + (apart ? x.userData.place.apart[i] : 0)));
+  group.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(group), size = box.getSize(new THREE.Vector3());
+  box.getCenter(group.position).negate();
+  group.userData.radius = size.length() / 2;
+  return size;
+}
+function dispose(group) {
+  for (const x of group.children) { x.geometry.dispose(); x.material.dispose(); }
+}
+
+const apartBtn = $("#apart");
+apartBtn.onclick = () => {
+  if (!shown) return;
+  const apart = apartBtn.getAttribute("aria-pressed") !== "true";
+  apartBtn.setAttribute("aria-pressed", apart);
+  arrange(shown, apart);
+  radius = shown.userData.radius;
+  fit(camera.position.clone());
+};
+
+// Clicking (not dragging) a part of an assembly shows which one it is.
+let picked = null, pressed = null;
+function choose(x) {
+  if (picked) picked.material.emissive.set(0);
+  picked = x;
+  if (x) x.material.emissive.set(0x7a5200);
+  const name = info.querySelector("summary i");
+  if (name) name.textContent = x ? "｜" + x.userData.model.label : "";
+  for (const b of info.querySelectorAll("[data-id]")) b.setAttribute("aria-current", b.dataset.id === x?.userData.model.id);
+  draw();
+}
+renderer.domElement.addEventListener("pointerdown", (e) => { pressed = e.isPrimary ? [e.clientX, e.clientY] : null; });
+renderer.domElement.addEventListener("pointerup", (e) => {
+  if (!pressed || !shown || shown.children.length < 2 || Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) > 5) return;
+  const r = renderer.domElement.getBoundingClientRect(), ray = new THREE.Raycaster();
+  ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), camera);
+  choose(ray.intersectObjects(shown.children)[0]?.object || null);
+});
+
 async function open(m) {
   const mine = ++token;
   current = m.id;
-  setScope(m);
+  setScope(m.parts ? { title: m.title } : m);
   history.replaceState(null, "", "#" + m.id);
   mark();
   info.textContent = `載入 ${m.label}…`;
-  if (mesh) { scene.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose(); mesh = null; draw(); }
+  apartBtn.hidden = true;
+  apartBtn.setAttribute("aria-pressed", false);
+  picked = null;
+  if (shown) { scene.remove(shown); dispose(shown); shown = null; draw(); }
   try {
-    const r = await fetch("/api/model/" + m.id);
-    if (!r.ok) throw new Error(r.status === 404 ? "檔案已不存在，請重新整理" : "伺服器錯誤 " + r.status);
-    const geo = new STLLoader().parse(await r.arrayBuffer());
-    if (mine !== token) return geo.dispose();
-    geo.computeBoundingBox();
-    const s = geo.boundingBox.getSize(new THREE.Vector3());
-    if (!(s.length() > 0)) throw new Error("模型是空的");
-    geo.center();
-    radius = s.length() / 2;
-    mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 0.65, side: THREE.DoubleSide }));
-    scene.add(mesh);
-    info.replaceChildren(Object.assign(document.createElement("strong"), { textContent: `${m.title}｜${m.label}${m.kind === "main" ? "" : "｜" + KINDS[m.kind]}` }),
-      Object.assign(document.createElement("small"), { textContent: `長 ${s.x.toFixed(1)} × 寬 ${s.y.toFixed(1)} × 高 ${s.z.toFixed(1)} mm` }),
-      Object.assign(document.createElement("small"), { className: "path", textContent: `${m.source} · ${m.file}` }),
-      ...printInfo(m));
+    const group = await build(m);
+    if (mine !== token) return dispose(group);
+    const s = arrange(group, false);
+    radius = group.userData.radius;
+    shown = group;
+    tint(shown, color);
+    scene.add(shown);
+    apartBtn.hidden = !m.parts;
+    const box = el("details", { open: (store.get("infoOpen") ?? (innerWidth > 700 ? "1" : "0")) === "1" },
+      el("summary", {}, el("strong", {}, `${m.title}｜${m.label}${m.kind === "main" ? "" : "｜" + KINDS[m.kind]}`, el("i"))),
+      el("small", { textContent: `長 ${s.x.toFixed(1)} × 寬 ${s.y.toFixed(1)} × 高 ${s.z.toFixed(1)} mm` }),
+      ...(m.parts ? partInfo(m) : [el("small", { className: "path", textContent: `${m.source} · ${m.file}` }), ...printInfo(m)]));
+    box.ontoggle = () => store.set("infoOpen", box.open ? "1" : "0");
+    info.replaceChildren(box);
     view("iso");
   } catch (e) {
     if (mine === token) info.textContent = `打不開 ${m.label}：${e.message}`;
   }
+}
+function partInfo(m) {
+  const buttons = m.parts.map((p) => {
+    const b = el("button", { textContent: `${p.model.label} ×${p.places.length}`, title: "打開這個零件", onclick: () => open(p.model) });
+    b.dataset.id = p.model.id;
+    return b;
+  });
+  return [el("small", { textContent: "點畫面上的零件看名稱，點下面的按鈕打開零件" }),
+    ...(m.missing.length ? [el("small", { className: "warn", textContent: `缺少 ${m.missing.length} 種零件：${m.missing.join("、")}` })] : []), ...buttons];
 }
 
 const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -142,9 +232,69 @@ const KINDS = { main: "", test: "試印件", old: "舊版" };
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem("folders")) || {}; } catch { /* storage may be blocked; use defaults */ }
 
+// Thumbnails are drawn here once, in white, and kept in this browser until the file changes.
+// CSS adds the chosen colour, so changing it needs no redraw.
+const thumbKey = (m) => "thumb:" + m.id, waiting = new Map();
+let studio = null, drawing = false;
+const watcher = new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    const id = e.target.parentElement.dataset.id;
+    if (!e.isIntersecting) { waiting.delete(id); continue; }
+    const m = models.find((x) => x.id === id);
+    if (m && !e.target.firstChild.style.backgroundImage) waiting.set(id, m);
+  }
+  drawThumbs();
+});
+function setThumb(tile, url) {
+  tile.style.backgroundImage = tile.style.maskImage = `url(${url})`;
+}
+function thumb(m) {
+  const tile = el("i"), box = el("span", { className: "thumb" }, tile);
+  const [version, url] = (store.get(thumbKey(m)) || "").split("|");
+  if (url && version === String(m.mtime)) setThumb(tile, url); else watcher.observe(box);
+  return box;
+}
+async function drawThumbs() {
+  if (drawing) return;
+  drawing = true;
+  while (waiting.size) {
+    const [id, m] = waiting.entries().next().value;
+    waiting.delete(id);
+    try {
+      const group = await build(m);
+      if (!studio) {
+        const r = new THREE.WebGLRenderer({ antialias: true, alpha: true }), cam = new THREE.PerspectiveCamera(30, 1, 0.1, 1e5), set = new THREE.Scene();
+        const light = new THREE.DirectionalLight(0xffffff, 1.7);
+        r.setSize(112, 112);
+        cam.up.set(0, 0, 1);
+        light.position.set(-1, 1, 1);
+        cam.add(light);
+        set.add(new THREE.HemisphereLight(0xffffff, 0x59626c, 1.5), cam);
+        studio = { r, cam, set };
+      }
+      const { r, cam, set } = studio;
+      tint(group, "#ffffff");
+      set.add(group);
+      cam.position.set(...VIEWS.iso).setLength((group.userData.radius / Math.sin(Math.PI / 12)) * 0.95);
+      cam.lookAt(0, 0, 0);
+      r.render(set, cam);
+      const url = r.domElement.toDataURL("image/webp", 0.85);
+      set.remove(group);
+      dispose(group);
+      store.set(thumbKey(m), `${m.mtime}|${url}`);
+      for (const b of list.querySelectorAll("button")) if (b.dataset.id === id) setThumb(b.querySelector(".thumb i"), url);
+    } catch { /* no thumbnail; opening the model shows the reason */ }
+  }
+  studio?.r.dispose();
+  studio?.r.forceContextLoss();
+  studio = null;
+  drawing = false;
+}
+
 function item(m) {
   const t = new Date(m.mtime).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
-  const b = el("button", { onclick: () => open(m), title: `${m.source} · ${m.file}` }, m.label, el("small", { textContent: t }));
+  const b = el("button", { onclick: () => open(m), title: m.parts ? "" : `${m.source} · ${m.file}` }, thumb(m),
+    el("span", {}, m.label, el("small", { textContent: m.parts ? `${m.parts.reduce((n, p) => n + p.places.length, 0)} 件` : t })));
   b.dataset.id = m.id;
   b.setAttribute("aria-current", m.id === current);
   return b;
@@ -163,9 +313,10 @@ function folder(key, title, count, byDefault, forced, kids) {
 function render() {
   const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
   const hits = models.filter((m) => {
-    const text = `${m.title} ${m.label} ${KINDS[m.kind]} ${m.file} ${m.source}`.toLowerCase();
+    const text = `${m.title} ${m.label} ${KINDS[m.kind]} ${m.file || ""} ${m.source || ""}`.toLowerCase();
     return words.every((w) => text.includes(w));
   });
+  watcher.disconnect();
   const forced = words.length > 0;
   const titles = [...new Set(hits.map((m) => m.title))].sort((a, b) => a.localeCompare(b, "zh-TW"));
   list.replaceChildren(...titles.map((title) => {
@@ -176,7 +327,7 @@ function render() {
       const ms = of(k);
       if (ms.length) kids.push(folder(`${title}/${k}`, KINDS[k], ms.length, false, forced, ms.map(item)));
     }
-    return folder(title, title, mine.length, mine.some((m) => m.id === current), forced, kids);
+    return folder(title, title, mine.filter((m) => !m.parts).length, mine.some((m) => m.id === current), forced, kids);
   }));
   if (!hits.length) list.textContent = models.length ? "找不到符合的模型" : "沒有 STL 模型";
 }
@@ -292,8 +443,22 @@ try {
   const r = await fetch("/api/models");
   if (!r.ok) throw new Error(r.status);
   models = await r.json();
-  const first = models.find((m) => "#" + m.id === location.hash) ||
+  // An assembly is a list of places for models we already have.
+  const plans = await fetch("/assemblies.json").then((x) => (x.ok ? x.json() : [])).catch(() => []);
+  const assemblies = plans.map((a) => {
+    const parts = [], missing = [];
+    for (const [stem, places] of Object.entries(a.parts)) {
+      const mine = models.filter((m) => m.title === a.title && m.stem === stem && m.kind !== "old");
+      const model = mine.find((m) => m.source === "專案") || mine[0];
+      if (model) parts.push({ model, places }); else missing.push(stem);
+    }
+    return { ...a, parts, missing, label: "組裝圖", kind: "main", mtime: Math.max(...parts.map((p) => p.model.mtime)) };
+  }).filter((a) => a.parts.length);
+  const first = [...assemblies, ...models].find((m) => "#" + m.id === location.hash) ||
     models.filter((m) => m.kind === "main").sort((a, b) => b.mtime - a.mtime)[0] || models[0];
+  models = [...assemblies, ...models];
+  const ids = new Set(models.map(thumbKey));
+  try { for (const k of Object.keys(localStorage)) if (k.startsWith("thumb:") && !ids.has(k)) localStorage.removeItem(k); } catch { /* storage may be blocked */ }
   current = first?.id;
   render();
   if (first) open(first);

@@ -22,6 +22,8 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 - 寫入只接受本站 `Origin` 的 JSON 請求。登入驗證靠 Cloudflare Access。
 - 列印資訊讀自同專案的 `<STL 檔名>_*.gcode.3mf`；切片檔比 STL 舊時會提醒重新切片。同一個模型可以有多個切片檔（例如 1 件和 16 件）。
 - 3D 程式的網址含版本號，瀏覽器長期保留；頁面和 STL 用 ETag 檢查，沒變就不重傳；文字和 STL 以 gzip 傳送。
+- 組裝圖的零件位置寫在 `public/assemblies.json`：`at` 是位置（mm）、`rot` 是角度、`apart` 是拆開時的位移。位置抄自各專案的組裝設計，**專案改了排列或尺寸，這裡要一起改**。零件改名或刪除時，頁面會列出缺少的零件。
+- 縮圖由瀏覽器畫一次後存在本機，模型檔更新才重畫。
 - `config.json` 的 `python` 可指定執行 `model-tasks.py` 的 Python（3.9 以上）。
 
 ## 任務顯示規則

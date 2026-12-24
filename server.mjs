@@ -31,7 +31,7 @@ const LIB_FILES = {
 };
 const ORIGINS = new Set([...hosts.map((h) => `https://${h}`), `http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
 const STATUSES = new Set(["todo", "doing", "review", "done"]);
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8" };
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".json": "application/json" };
 
 async function walk(dir, out) {
   let entries;
@@ -202,7 +202,7 @@ http.createServer(async (req, res) => {
   try {
     res.setHeader("cache-control", "private, no-cache");
     res.setHeader("x-content-type-options", "nosniff");
-    res.setHeader("content-security-policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'");
+    res.setHeader("content-security-policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'");
     if (!HOSTS.has(String(req.headers.host).toLowerCase())) return send(403, "text/plain", "forbidden");
     const url = new URL(req.url, "http://x");
     const write = url.pathname.match(/^\/api\/tasks(?:\/(\d{1,9}))?$/);
@@ -265,7 +265,7 @@ http.createServer(async (req, res) => {
         (await readFile(path.join(THREE_DIR, lib), "utf8")).replaceAll("from 'three'", "from './three.module.js'"));
     }
     const rel = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
-    if (!/^(index\.html|app\.js)$/.test(rel)) return send(404, "text/plain", "not found");
+    if (!/^(index\.html|app\.js|assemblies\.json)$/.test(rel)) return send(404, "text/plain", "not found");
     const file = path.join(PUBLIC, rel), s = await stat(file);
     return await sendCached(req, res, TYPES[path.extname(rel)], file, `${s.size}:${s.mtimeMs}:${LIB}`, async () =>
       (await readFile(file, "utf8")).replaceAll("/lib/three/", LIB));
