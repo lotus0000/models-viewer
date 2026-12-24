@@ -4,14 +4,14 @@ import http from "node:http";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { gzip as gzipCallback } from "node:zlib";
+import { gunzip as gunzipCallback, gzip as gzipCallback } from "node:zlib";
 
 const run = promisify(execFile);
-const gzip = promisify(gzipCallback);
+const gzip = promisify(gzipCallback), gunzip = promisify(gunzipCallback);
 const PORT = Number(process.env.MODELS_PORT || 8795);
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), "public");
 const NAMES = path.join(PUBLIC, "..", "names.json");
@@ -42,6 +42,33 @@ async function walk(dir, out) {
     if (e.isDirectory()) return walk(p, out); // symlinks are neither, so never followed
     if (e.isFile() && /\.(stl|gcode\.3mf)$/i.test(e.name)) out.push(p);
   }));
+}
+
+// Every version of a model seen here is kept, compressed, so the page can compare them.
+// The model files themselves are never written.
+const VERSIONS = process.env.MODELS_VERSIONS || path.join(PUBLIC, "..", "versions");
+const versions = JSON.parse(await readFile(path.join(VERSIONS, "index.json"), "utf8").catch((e) => { if (e.code === "ENOENT") return "{}"; throw e; }));
+const versionId = (hash) => hash.slice(0, 32);
+function wholeStl(b) {
+  return (b.length > 84 && b.length === 84 + 50 * b.readUInt32LE(80)) || /endsolid[^\n]*\s*$/.test(b.subarray(-200).toString("latin1"));
+}
+async function keepVersions(found) {
+  let changed = false;
+  for (const { file, info } of found) {
+    const id = versionId(info.hash), had = Object.hasOwn(versions, info.key) ? versions[info.key] : [];
+    if (info.hash.length !== 64 || had.some((v) => v.id === id) || Date.now() - info.mtime < 10000) continue;
+    const body = await readFile(file);
+    // Skip a file that is still being written; the next scan will see it finished.
+    if (!wholeStl(body) || createHash("sha256").update(body).digest("hex") !== info.hash) continue;
+    await mkdir(VERSIONS, { recursive: true });
+    await writeFile(path.join(VERSIONS, `${id}.stl.gz`), await gzip(body));
+    versions[info.key] = [...had, { id, mtime: info.mtime }];
+    changed = true;
+  }
+  if (!changed) return;
+  const index = path.join(VERSIONS, "index.json");
+  await writeFile(index + ".new", JSON.stringify(versions, null, 1));
+  await rename(index + ".new", index);
 }
 
 // names.json gives friendly titles and kinds (main/test/old). Files it doesn't know
@@ -138,12 +165,17 @@ function scan() {
     }
     // Same part in several places: identical files collapse to one, and only the
     // newest version stays in the main list; the rest are filed as old.
-    const seen = new Map();
+    const seen = new Map(), found = [...next.values()];
     for (const [id, { info }] of [...next].sort((a, b) => b[1].info.mtime - a[1].info.mtime)) {
       const had = seen.get(info.key);
       if (!had) seen.set(info.key, new Set([info.hash]));
       else if (had.has(info.hash)) next.delete(id);
       else { had.add(info.hash); info.kind = "old"; }
+    }
+    await keepVersions(found).catch((e) => console.error("versions", e.message));
+    for (const { info } of next.values()) {
+      const all = Object.hasOwn(versions, info.key) ? versions[info.key] : [];
+      info.versions = all.filter((v) => v.id !== versionId(info.hash)).sort((a, b) => b.mtime - a.mtime).slice(0, 20);
     }
     index = next; scannedAt = Date.now();
   })().finally(() => { scanning = null; }));
@@ -247,6 +279,12 @@ http.createServer(async (req, res) => {
       res.writeHead(200, { "content-type": "model/stl", "content-length": s.size, "content-disposition": attachment(path.basename(hit.file)) });
       return createReadStream(hit.file).on("error", () => res.destroy()).pipe(res);
     }
+    const version = url.pathname.match(/^\/api\/version\/([0-9a-f]{32})$/)?.[1];
+    if (version) {
+      const file = path.join(VERSIONS, `${version}.stl.gz`);
+      if (!(await stat(file).catch(() => null))) return send(404, "text/plain", "not found");
+      return await sendCached(req, res, "model/stl", file, version, async () => gunzip(await readFile(file)));
+    }
     const sliceId = url.pathname.match(/^\/api\/slice\/([0-9a-f]{16})$/)?.[1];
     if (sliceId) {
       if (!slices.has(sliceId)) await scan();
@@ -265,7 +303,7 @@ http.createServer(async (req, res) => {
         (await readFile(path.join(THREE_DIR, lib), "utf8")).replaceAll("from 'three'", "from './three.module.js'"));
     }
     const rel = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
-    if (!/^(index\.html|app\.js|assemblies\.json)$/.test(rel)) return send(404, "text/plain", "not found");
+    if (!/^(index\.html|app\.js|compare\.js|assemblies\.json)$/.test(rel)) return send(404, "text/plain", "not found");
     const file = path.join(PUBLIC, rel), s = await stat(file);
     return await sendCached(req, res, TYPES[path.extname(rel)], file, `${s.size}:${s.mtimeMs}:${LIB}`, async () =>
       (await readFile(file, "utf8")).replaceAll("/lib/three/", LIB));
@@ -274,3 +312,6 @@ http.createServer(async (req, res) => {
     if (!res.headersSent) send(500, "text/plain", "error"); else res.destroy();
   }
 }).listen(PORT, "127.0.0.1", () => console.log(new Date().toISOString(), `listening on 127.0.0.1:${PORT}`));
+// Notice new versions even when nobody has the page open.
+setInterval(() => scan().catch((e) => console.error("scan", e.message)), 5 * 60000);
+scan().catch((e) => console.error("scan", e.message));

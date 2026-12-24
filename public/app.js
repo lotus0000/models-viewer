@@ -1,12 +1,14 @@
 import * as THREE from "/lib/three/three.module.js";
 import { OrbitControls } from "/lib/three/OrbitControls.js";
 import { STLLoader } from "/lib/three/STLLoader.js";
+import { area, split, volume } from "/compare.js";
 
 const $ = (s) => document.querySelector(s);
 const main = $("main"), info = $("#info"), list = $("#list"), q = $("#q");
 let models = [], current = null, shown = null, radius = 100, token = 0;
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.localClippingEnabled = true;
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 main.prepend(renderer.domElement);
 const scene = new THREE.Scene();
@@ -84,7 +86,12 @@ function pick(value) {
 // In an assembly each kind of part gets its own shade of the chosen colour.
 const SHADES = [1, 0.7, 0.85, 0.55];
 function tint(group, value) {
-  for (const x of group.children) x.material.color.set(value).multiplyScalar(SHADES[x.userData.kind % SHADES.length]);
+  for (const x of group.children) {
+    const c = new THREE.Color(x.userData.fixed || value);
+    if (!x.userData.fixed) c.multiplyScalar(SHADES[x.userData.kind % SHADES.length]);
+    x.material.color.copy(c);
+    x.children[0]?.material.color.copy(x.userData.fixed ? new THREE.Color(value) : c).lerp(new THREE.Color("#ffb454"), 0.65);
+  }
 }
 function paint() {
   const value = color;
@@ -118,13 +125,22 @@ function printInfo(m) {
   ];
 }
 
-async function loadGeometry(m) {
-  const r = await fetch("/api/model/" + m.id);
+async function loadGeometry(m, url = "/api/model/" + m.id) {
+  const r = await fetch(url);
   if (!r.ok) throw new Error(r.status === 404 ? "檔案已不存在，請重新整理" : "伺服器錯誤 " + r.status);
   const geo = new STLLoader().parse(await r.arrayBuffer());
   geo.computeBoundingBox();
   if (!(geo.boundingBox.getSize(new THREE.Vector3()).length() > 0)) throw new Error("模型是空的");
   return geo;
+}
+// The child is the cut surface: where a section opens a solid you look at the inside of its far
+// walls, so painting those inner faces one flat colour makes the cut look filled.
+function solid(geometry, userData) {
+  const x = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ roughness: 0.65, side: THREE.DoubleSide }));
+  const inside = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ side: THREE.BackSide }));
+  inside.visible = false;
+  x.userData = userData;
+  return x.add(inside);
 }
 // One group for a single model or a whole assembly.
 const ALONE = [{ at: [0, 0, 0], rot: [0, 0, 0], apart: [0, 0, 0] }];
@@ -134,9 +150,8 @@ async function build(m) {
   const group = new THREE.Group();
   parts.forEach((p, kind) => {
     for (const place of p.places) {
-      const x = new THREE.Mesh(geos[kind], new THREE.MeshStandardMaterial({ roughness: 0.65, side: THREE.DoubleSide }));
+      const x = solid(geos[kind], { kind, place, model: p.model });
       x.rotation.set(...place.rot.map(THREE.MathUtils.degToRad));
-      x.userData = { kind, place, model: p.model };
       group.add(x);
     }
   });
@@ -150,11 +165,13 @@ function arrange(group, apart) {
   group.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(group), size = box.getSize(new THREE.Vector3());
   box.getCenter(group.position).negate();
+  group.updateMatrixWorld(true);
   group.userData.radius = size.length() / 2;
+  group.userData.size = size;
   return size;
 }
 function dispose(group) {
-  for (const x of group.children) { x.geometry.dispose(); x.material.dispose(); }
+  group.traverse((x) => { x.geometry?.dispose(); x.material?.dispose(); });
 }
 
 const apartBtn = $("#apart");
@@ -164,6 +181,8 @@ apartBtn.onclick = () => {
   apartBtn.setAttribute("aria-pressed", apart);
   arrange(shown, apart);
   radius = shown.userData.radius;
+  clearPoints();
+  applyCut();
   fit(camera.position.clone());
 };
 
@@ -180,11 +199,206 @@ function choose(x) {
 }
 renderer.domElement.addEventListener("pointerdown", (e) => { pressed = e.isPrimary ? [e.clientX, e.clientY] : null; });
 renderer.domElement.addEventListener("pointerup", (e) => {
-  if (!pressed || !shown || shown.children.length < 2 || Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) > 5) return;
-  const r = renderer.domElement.getBoundingClientRect(), ray = new THREE.Raycaster();
-  ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), camera);
-  choose(ray.intersectObjects(shown.children)[0]?.object || null);
+  if (!pressed || !shown || Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) > 5) return;
+  if (measuring) return addPoint(probe(e));
+  if (shown.userData.assembly) choose(probe(e)?.mesh || null);
 });
+
+// Section: hide everything on one side of a plane. Positions are in the centred view, in mm.
+const cut = { on: false, axis: 2, at: 0.5, flip: false }, plane = new THREE.Plane();
+const cutLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffffff }));
+cutLines.frustumCulled = false;
+scene.add(cutLines);
+const solids = () => (shown ? shown.children.filter((x) => x.visible && !x.userData.ghost) : []);
+function applyCut() {
+  $("#section").setAttribute("aria-pressed", cut.on);
+  $("#cut").hidden = !cut.on;
+  for (const b of document.querySelectorAll("[data-axis]")) b.setAttribute("aria-pressed", Number(b.dataset.axis) === cut.axis);
+  cutLines.visible = cut.on;
+  if (!shown) return draw();
+  const size = shown.userData.size.getComponent(cut.axis), at = (cut.at - 0.5) * size;
+  // Start by removing the side that faces the usual view: right, front or top.
+  const keep = (cut.axis === 1 ? 1 : -1) * (cut.flip ? -1 : 1);
+  plane.normal.set(0, 0, 0).setComponent(cut.axis, keep);
+  plane.constant = -keep * at;
+  $("#cutmm").textContent = `${(cut.at * size).toFixed(1)} mm`;
+  for (const x of shown.children) {
+    x.material.clippingPlanes = cut.on ? [plane] : null;
+    if (!x.children[0]) continue;
+    x.material.side = cut.on ? THREE.FrontSide : THREE.DoubleSide;
+    x.children[0].visible = cut.on;
+    x.children[0].material.clippingPlanes = cut.on ? [plane] : null;
+  }
+  const lines = [];
+  if (cut.on) {
+    const v = [0, 1, 2].map(() => new THREE.Vector3());
+    for (const x of solids()) {
+      const p = x.geometry.attributes.position;
+      for (let i = 0; i < p.count; i += 3) {
+        const d = v.map((q, k) => q.fromBufferAttribute(p, i + k).applyMatrix4(x.matrixWorld).getComponent(cut.axis) - at);
+        for (let k = 0; k < 3; k++) {
+          const n = (k + 1) % 3;
+          if (d[k] >= 0 !== d[n] >= 0) lines.push(...v[k].clone().lerp(v[n], d[k] / (d[k] - d[n])));
+        }
+      }
+    }
+  }
+  cutLines.geometry.dispose();
+  cutLines.geometry = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(lines, 3));
+  draw();
+}
+const changeCut = (change) => { Object.assign(cut, change); clearPoints(); applyCut(); };
+// On a phone the details would cover the model.
+const makeRoom = () => { const box = info.querySelector("details"); if (box && innerWidth <= 700) box.open = false; };
+$("#section").onclick = () => { changeCut({ on: !cut.on }); if (cut.on) makeRoom(); };
+$("#cutflip").onclick = () => changeCut({ flip: !cut.flip });
+$("#cutat").oninput = (e) => changeCut({ at: e.target.value / 1000 });
+for (const b of document.querySelectorAll("[data-axis]")) b.onclick = () => changeCut({ axis: Number(b.dataset.axis) });
+
+// Measuring: two clicks give a distance. Clicks near a corner, or near a section outline, snap to it.
+let measuring = false, points = [];
+const readout = $("#readout");
+const marks = new THREE.Group();
+marks.add(new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffc46b, depthTest: false, transparent: true })),
+  new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0xffc46b, size: 9, sizeAttenuation: false, depthTest: false, transparent: true })));
+for (const x of marks.children) { x.frustumCulled = false; x.renderOrder = 9; }
+scene.add(marks);
+function showPoints() {
+  for (const x of marks.children) { x.geometry.dispose(); x.geometry = new THREE.BufferGeometry().setFromPoints(points.map((p) => p.point)); }
+  marks.visible = points.length > 0;
+  readout.hidden = !measuring;
+  const [a, b] = points;
+  if (!a) readout.textContent = "點模型上的第一點";
+  else if (!b) readout.textContent = `${a.thick ? `這裡厚 ${a.thick.toFixed(2)} mm。` : ""}再點第二點量距離`;
+  else {
+    const d = b.point.clone().sub(a.point);
+    readout.textContent = `距離 ${d.length().toFixed(2)} mm（左右 ${Math.abs(d.x).toFixed(2)}、前後 ${Math.abs(d.y).toFixed(2)}、上下 ${Math.abs(d.z).toFixed(2)}）`;
+  }
+  draw();
+}
+function clearPoints() { points = []; showPoints(); }
+function addPoint(p) {
+  if (!p) return;
+  points = points.length === 1 ? [points[0], p] : [p];
+  showPoints();
+}
+function setMeasuring(on) {
+  measuring = on;
+  $("#measure").setAttribute("aria-pressed", on);
+  main.classList.toggle("measuring", on);
+  if (on && picked) choose(null);
+  if (on) makeRoom();
+  clearPoints();
+}
+$("#measure").onclick = () => setMeasuring(!measuring);
+addEventListener("keydown", (e) => { if (e.key === "Escape" && measuring) setMeasuring(false); });
+
+// What is under the pointer, as the eye sees it: hidden parts and the removed side don't count.
+function probe(e) {
+  const r = renderer.domElement.getBoundingClientRect(), caster = new THREE.Raycaster();
+  caster.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), camera);
+  const hit = caster.intersectObjects(solids(), true).find((h) => h.object.visible && (!cut.on || plane.distanceToPoint(h.point) > -1e-4));
+  if (!hit) return null;
+  const onCut = cut.on && hit.object.material.side === THREE.BackSide;
+  const mesh = onCut ? hit.object.parent : hit.object;
+  const point = onCut ? caster.ray.intersectPlane(plane, new THREE.Vector3()) : hit.point;
+  if (!point) return null;
+  let thick = 0;
+  if (!onCut) {
+    const inward = hit.face.normal.clone().transformDirection(mesh.matrixWorld).negate();
+    if (inward.dot(caster.ray.direction) > 0) {
+      const through = new THREE.Raycaster(hit.point.clone().addScaledVector(inward, 0.001), inward);
+      thick = through.intersectObject(mesh, true).find((h) => h.distance > 0.005)?.distance || 0;
+      if (thick) thick += 0.001;
+    }
+  }
+  const pixels = (p) => { const s = p.clone().project(camera); return Math.hypot(((s.x + 1) / 2) * r.width + r.left - e.clientX, ((1 - s.y) / 2) * r.height + r.top - e.clientY); };
+  let best = null, near = 12;
+  const offer = (p, limit = near) => { const d = pixels(p); if (d < Math.min(near, limit)) { near = d; best = p.clone(); } };
+  if (!onCut) for (const i of [hit.face.a, hit.face.b, hit.face.c]) {
+    const p = mesh.getVertexPosition(i, new THREE.Vector3()).applyMatrix4(mesh.matrixWorld);
+    if (!cut.on || plane.distanceToPoint(p) > -1e-4) offer(p);
+  }
+  if (cut.on) {
+    const p = cutLines.geometry.attributes.position, a = new THREE.Vector3(), b = new THREE.Vector3(), q = new THREE.Vector3();
+    // Outline corners first; anywhere else on the outline only if no corner is close.
+    for (let i = 0; i < p.count; i++) offer(a.fromBufferAttribute(p, i));
+    if (!best && onCut) for (let i = 0; i < p.count; i += 2) offer(new THREE.Line3(a.fromBufferAttribute(p, i), b.fromBufferAttribute(p, i + 1)).closestPointToPoint(point, true, q));
+  }
+  return { mesh, point: best || point, thick };
+}
+
+// Swap what is on screen.
+function put(group) {
+  if (shown) { scene.remove(shown); dispose(shown); }
+  picked = null;
+  shown = group;
+  if (group) {
+    radius = group.userData.radius;
+    tint(group, color);
+    scene.add(group);
+  }
+  clearPoints();
+  applyCut();
+}
+
+// Compare with an earlier version: green is surface only the current one has, red is surface it lost.
+async function compare(m, v, out) {
+  const mine = ++token;
+  out.replaceChildren(el("small", { textContent: "比較中…" }));
+  try {
+    const [now, old] = await Promise.all([loadGeometry(m), loadGeometry(m, "/api/version/" + v.id)]);
+    if (mine !== token) return;
+    const a = now.attributes.position.array, b = old.attributes.position.array;
+    const size = (g) => g.boundingBox.getSize(new THREE.Vector3()), sa = size(now), sb = size(old);
+    const edge = Math.max(2, sa.length() / 90), added = split(a, b, edge), lost = split(b, a, edge);
+    const group = new THREE.Group();
+    const piece = (positions, data) => {
+      const g = new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      g.computeVertexNormals();
+      const x = solid(g, { kind: 0, place: ALONE[0], model: m, ...data });
+      if (positions.length) group.add(x);
+      return x;
+    };
+    const same = piece(added.same, {}), fresh = piece(added.changed, { fixed: "#35c46a" });
+    const gone = piece(lost.changed, { fixed: "#ff5147", ghost: true }), before = piece(b, {});
+    gone.remove(gone.children[0]);
+    Object.assign(gone.material, { transparent: true, opacity: 0.6, depthWrite: false });
+    now.dispose(); old.dispose();
+    const show = (mode) => {
+      same.visible = fresh.visible = mode !== "old";
+      gone.visible = mode === "diff";
+      before.visible = mode === "old";
+      fresh.userData.fixed = mode === "diff" ? "#35c46a" : null;
+      for (const x of buttons) x.setAttribute("aria-current", x.value === mode);
+      tint(group, color);
+    };
+    const buttons = [["diff", "差異"], ["new", "只看新版"], ["old", "只看舊版"]].map(([value, textContent]) =>
+      el("button", { value, textContent, onclick: () => { show(value); clearPoints(); applyCut(); } }));
+    show("diff");
+    arrange(group, false);
+    put(group);
+    fit(camera.position.clone());
+    const va = volume(a) / 1000, vb = volume(b) / 1000, change = area(added.changed) + area(lost.changed);
+    const dims = (s) => `${s.x.toFixed(2)} × ${s.y.toFixed(2)} × ${s.z.toFixed(2)}`;
+    out.replaceChildren(...[
+      change < 0.01 ? "形狀沒有差異" : "綠色：新版才有的表面，紅色：已移除的表面",
+      dims(sa) === dims(sb) ? "外框尺寸沒變" : `外框 ${dims(sb)} → ${dims(sa)} mm`,
+      `體積 ${vb.toFixed(2)} → ${va.toFixed(2)} cm³（${va >= vb ? "+" : ""}${((va / vb - 1) * 100).toFixed(1)}%）`,
+    ].map((textContent) => el("small", { textContent })), ...buttons);
+  } catch (e) {
+    if (mine === token) out.replaceChildren(el("small", { className: "warn", textContent: `無法比較：${e.message}` }));
+  }
+}
+function versionInfo(m) {
+  if (!m.versions?.length) return [el("small", { textContent: "還沒有舊版可比較，之後有更新會自動保留" })];
+  const out = el("div", { className: "compare" });
+  const choice = el("select", {}, el("option", { value: "", textContent: "和舊版比較…" }),
+    ...m.versions.map((v, i) => el("option", { value: i, textContent: `${when(v.mtime)} 的版本${v.note ? `（${v.note}）` : ""}` })));
+  choice.setAttribute("aria-label", "和舊版比較");
+  choice.onchange = () => (choice.value === "" ? open(m) : compare(m, m.versions[choice.value], out));
+  return [choice, out];
+}
 
 async function open(m) {
   const mine = ++token;
@@ -195,21 +409,18 @@ async function open(m) {
   info.textContent = `載入 ${m.label}…`;
   apartBtn.hidden = true;
   apartBtn.setAttribute("aria-pressed", false);
-  picked = null;
-  if (shown) { scene.remove(shown); dispose(shown); shown = null; draw(); }
+  put(null);
   try {
     const group = await build(m);
     if (mine !== token) return dispose(group);
-    const s = arrange(group, false);
-    radius = group.userData.radius;
-    shown = group;
-    tint(shown, color);
-    scene.add(shown);
+    const s = group.userData.size;
+    group.userData.assembly = Boolean(m.parts);
+    put(group);
     apartBtn.hidden = !m.parts;
     const box = el("details", { open: (store.get("infoOpen") ?? (innerWidth > 700 ? "1" : "0")) === "1" },
       el("summary", {}, el("strong", {}, `${m.title}｜${m.label}${m.kind === "main" ? "" : "｜" + KINDS[m.kind]}`, el("i"))),
       el("small", { textContent: `長 ${s.x.toFixed(1)} × 寬 ${s.y.toFixed(1)} × 高 ${s.z.toFixed(1)} mm` }),
-      ...(m.parts ? partInfo(m) : [el("small", { className: "path", textContent: `${m.source} · ${m.file}` }), ...printInfo(m)]));
+      ...(m.parts ? partInfo(m) : [el("small", { className: "path", textContent: `${m.source} · ${m.file}` }), ...printInfo(m), ...versionInfo(m)]));
     box.ontoggle = () => store.set("infoOpen", box.open ? "1" : "0");
     info.replaceChildren(box);
     view("iso");
@@ -436,6 +647,7 @@ taskBtn.onclick = () => {
 };
 loadTasks();
 setInterval(() => { if (!document.hidden) loadTasks(); }, 20000);
+clearPoints();
 
 q.oninput = render;
 
