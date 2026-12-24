@@ -141,7 +141,15 @@ test("a figure keeps its own colours", { skip }, async () => {
   assert.match(await text("#info"), /長 4\.00 × 寬 3\.00 × 高 2\.00 cm/);
   assert.doesNotMatch(await text("#info"), /耗材/);
   assert.equal(await page.$eval("#colorbtn", (b) => b.offsetParent === null), true); // its colours are fixed
-  assert.equal(await page.evaluate(() => document.querySelector("canvas").getBoundingClientRect().right <= document.querySelector("#info").getBoundingClientRect().left), true);
+  assert.equal(await page.evaluate(async () => {
+    const box = (s) => document.querySelector(s).getBoundingClientRect(), title = () => box("#info summary strong").left;
+    const details = document.querySelector("#info details"), opened = title(), beside = box("#info").right <= box("canvas").left;
+    const toggled = () => new Promise((r) => details.addEventListener("toggle", () => r(), { once: true }));
+    let done = toggled(); details.open = false; await done;
+    const closed = title();
+    done = toggled(); details.open = true; await done;
+    return beside && Math.abs(opened - closed) < 10; // it opens where its title was
+  }), true);
   assert.deepEqual(await page.$$eval("#info .steps li", (l) => l.map((x) => x.textContent)), ["先印第 1 盤", "再印第 2 盤"]);
   await choose("組裝圖");
   await shows("高 1.00 cm");
