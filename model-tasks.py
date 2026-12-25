@@ -6,6 +6,7 @@
   model-tasks prints [--model connector]        what the owner printed and how it came out
   model-tasks add '<title>' --by Claude --project '手把抽屜收納' [--model dualsense_contour_168] [--status todo|doing|review|done] [--text '...']
   model-tasks log 3 --by Grok --type change|review|note --text '<what you did or found>' [--status ...]
+  model-tasks shot lid                          pictures of a model on the page, or of any STL file by its path
 
   model-tasks log 3 --by Claude --type note --text '...' --hold 'xbox_contour_168=<why, one plain sentence>'
   model-tasks log 3 --by Claude --type change --text '...' --ready xbox_contour_168
@@ -31,11 +32,41 @@ the folder when no --model is given. `log` can also set --project and --model.
 The owner can mark places on a model. `show` then lists them, in the STL file's own
 coordinates (mm), with pictures. Open the pictures before you change anything.
 
+  model-tasks shot some/folder/new_part.stl     one picture with every side, and the size, volume and whether it is closed
+  model-tasks shot asm-box --cut x=12.5         cut open there; see: model-tasks shot --help
+
+`shot` takes pictures without changing anything. Look at them before and after you change a model.
+
 After changing or reviewing a model: log it on the matching task, or add one.
 Status: todo 待辦, doing 進行中, review 待 review, done 完成. A review that finds
 problems sets the task back to todo.
 """
-import argparse, datetime, fcntl, json, os, sys
+SHOT = """Pictures of a model, for an AI to look at. Prints where the PNG files are, and the size
+in mm, the volume and whether the model is closed. Changes nothing.
+
+  model-tasks shot lid                          a model on the page: an STL file name without .stl
+  model-tasks shot some/folder/new_part.stl     any STL file, by its path
+  model-tasks shot asm-box                      an assembly, by its id or folder name
+  model-tasks shot 'Robot whole'                a figure, by series and name
+
+Without options: one picture with front, back, left, right, top, bottom and a diagonal view.
+
+  model-tasks shot lid.stl --view front --view iso        larger pictures, one a view
+  model-tasks shot lid.stl --cut x=12.5 --cut z=3         cut open there, seen straight on
+  model-tasks shot lid.stl --cut x=12.5 --view iso        the same cut, seen from another side
+  model-tasks shot lid.stl --at 10,20,5 --radius 8        close to one spot, from where it can be seen
+
+Positions are in mm in the STL file's own coordinates, the ones `model-tasks show` prints for
+the owner's marks. A mark on a part of an assembly counts from that part's own file, so give
+the part's name to `shot`, not the assembly's. --at also works with --view and --cut.
+
+  model-tasks shot asm-box --apart                        the parts taken apart
+  model-tasks shot 'Robot whole' --pose walking           a figure in one of its poses
+  model-tasks shot lid --compare                          against the version before: green is new, red is gone
+
+Models on the page need the page to be running on this Mac. A file does not.
+"""
+import argparse, datetime, fcntl, json, os, re, shutil, sys
 
 FILE = os.environ.get("MODEL_TASKS_FILE", os.path.expanduser("~/.config/models-viewer/tasks.jsonl"))
 NAMES = os.path.join(os.path.dirname(os.path.realpath(__file__)), "names.json")
@@ -103,12 +134,37 @@ def questions(text):
         sys.exit("--ask needs a list, each with its own id, a label, and a unit (mm or cm) or options")
     return ask
 
+def spot(text):
+    try: at = [float(x) for x in text.split(",")]
+    except ValueError: at = []
+    if len(at) != 3: raise argparse.ArgumentTypeError(f"{text!r} is not three numbers, such as 10,20,5")
+    return at
+
+def cut(text):
+    m = re.fullmatch(r"([xyz])=(-?\d+(?:\.\d+)?|-?\.\d+)", text.strip().lower())
+    if not m: raise argparse.ArgumentTypeError(f"{text!r} is not a position, such as x=12.5")
+    return {"axis": m[1], "at": float(m[2])}
+
+def shot(o):
+    """shot.mjs takes the pictures. It replaces this program, so Ctrl-C goes straight to it."""
+    node = shutil.which("node")
+    if not node: sys.exit("node is missing; install Node.js 22 or later")
+    options = {k: v for k, v in vars(o).items() if k != "cmd" and v is not None}
+    script = os.path.join(os.path.dirname(os.path.realpath(__file__)), "shot.mjs")
+    os.execv(node, [node, script, json.dumps(options, ensure_ascii=False)])
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     s = p.add_subparsers(dest="cmd", required=True)
     c = s.add_parser("list"); c.add_argument("--all", action="store_true")
     c = s.add_parser("show"); c.add_argument("id", type=int)
     c = s.add_parser("prints"); c.add_argument("--model", default="")
+    c = s.add_parser("shot", description=SHOT, formatter_class=argparse.RawDescriptionHelpFormatter); c.add_argument("model")
+    c.add_argument("--view", dest="views", action="append", default=[], choices=["front", "back", "left", "right", "top", "bottom", "iso"])
+    c.add_argument("--cut", dest="cuts", action="append", default=[], type=cut, metavar="x=12.5"); c.add_argument("--at", type=spot, metavar="10,20,5")
+    c.add_argument("--radius", type=float, metavar="MM", help="how much to show around --at (10)")
+    c.add_argument("--apart", action="store_true"); c.add_argument("--pose", metavar="NAME"); c.add_argument("--compare", action="store_true")
+    c.add_argument("--out", metavar="FOLDER", help="where the pictures go; without it, a new temporary folder")
     a = s.add_parser("add"); a.add_argument("title"); a.set_defaults(type="add")
     l = s.add_parser("log"); l.add_argument("id", type=int); l.add_argument("--type", required=True, choices=["change", "review", "note"])
     a.add_argument("--text", default=""); l.add_argument("--text", required=True)
@@ -119,6 +175,7 @@ def main():
         c.add_argument("--next", default=""); c.add_argument("--ask", metavar="JSON")
     o = p.parse_args()
     if o.cmd == "prints": return prints(o.model)
+    if o.cmd == "shot": return shot(o)
     with open(FILE, "a+", encoding="utf-8") as f:
         fcntl.flock(f, fcntl.LOCK_EX if o.cmd in ("add", "log") else fcntl.LOCK_SH)
         f.seek(0); tasks = fold(f)

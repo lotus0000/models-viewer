@@ -18,6 +18,7 @@ const run = promisify(execFile);
 const gzip = promisify(gzipCallback), gunzip = promisify(gunzipCallback);
 const brotli = (body, quality) => promisify(brotliCompress)(body, { params: { [constants.BROTLI_PARAM_QUALITY]: quality } }), unbrotli = promisify(brotliDecompress);
 const PORT = Number(process.env.MODELS_PORT || 8795);
+const TIGHT = process.env.MODELS_QUICK ? 1 : 11; // how hard to compress what is kept; a private copy is used only once
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), "public");
 const NAMES = path.join(PUBLIC, "..", "names.json");
 const TASKS = process.env.MODEL_TASKS_FILE || path.join(PUBLIC, "..", "tasks.jsonl"); // written by model-tasks.py
@@ -80,7 +81,7 @@ async function makeMesh(v) {
     if (body && versionId(createHash("sha256").update(body).digest("hex")) === v) { stl = body; break; }
   }
   if (!stl) return null;
-  const body = await brotli(pack(stl), 11);
+  const body = await brotli(pack(stl), TIGHT);
   await mkdir(MESHES, { recursive: true });
   await writeFile(file + ".new", body);
   await rename(file + ".new", file);
@@ -659,7 +660,7 @@ http.createServer(async (req, res) => {
     if (name === "index.html") scan().catch(() => {}); // the page asks for the list next
     const { text, hash } = await asset(name);
     if (url.searchParams.get("v") === hash) res.setHeader("cache-control", FOREVER);
-    return await sendCached(req, res, TYPES[path.extname(name)], name, hash, async () => text, 11);
+    return await sendCached(req, res, TYPES[path.extname(name)], name, hash, async () => text, TIGHT);
   } catch (e) {
     console.error(new Date().toISOString(), req.url, e.message);
     if (!res.headersSent) send(500, "text/plain", "error"); else res.destroy();

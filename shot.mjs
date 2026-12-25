@@ -1,0 +1,155 @@
+// Pictures of a model for an AI. `model-tasks shot` runs this file; other programs can import takePictures.
+// The page draws them, in a hidden Chrome with a profile of its own that is thrown away afterwards.
+import { constants, existsSync, realpathSync } from "node:fs";
+import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { wholeStl } from "./mesh.mjs";
+import { serve } from "./serve.mjs";
+import { drawInPage } from "./shot-page.mjs";
+
+export const VIEWS = ["front", "back", "left", "right", "top", "bottom", "iso"];
+// Something the person or AI who asked can put right. The message says how.
+export class Problem extends Error {}
+
+// How many letters differ, for "did you mean".
+function distance(a, b) {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let k = 1; k <= b.length; k++) next[k] = Math.min(row[k] + 1, next[k - 1] + 1, row[k - 1] + (a[i - 1] === b[k - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length];
+}
+export function similar(name, names) {
+  const plain = (s) => s.toLowerCase().replace(/[\s_-]+/g, ""), want = plain(name);
+  const far = (s) => { const x = plain(s); return x.includes(want) || want.includes(x) ? 0.2 : distance(want, x) / Math.max(want.length, x.length); };
+  return [...new Set(names)].map((s) => [far(s), s]).filter(([d]) => d < 0.6).sort((a, b) => a[0] - b[0]).slice(0, 5).map(([, s]) => s);
+}
+// A model on the page by name: an STL without .stl, an assembly's folder or id, or a figure.
+function find(name, { models, layouts }) {
+  const all = [
+    ...models.map((m) => ({ id: m.id, name: m.stem || [m.series, m.label].filter(Boolean).join(" "), where: `${m.title}，${m.source}：${m.file}`, names: [m.id, m.stem, m.label, m.series, m.series && `${m.series} ${m.label}`], rank: (m.kind === "old" ? 2 : 0) + (m.source === "專案" || m.picture ? 0 : 1), at: m.mtime })),
+    ...layouts.map((a) => ({ id: a.id, name: a.id, where: `${a.title}，組裝圖`, names: [a.id, a.title, `${a.title} 組裝圖`], rank: 0, at: 0 })),
+  ];
+  const wanted = name.replace(/\.stl$/i, "").toLowerCase(), hits = all.filter((x) => x.names.some((n) => n?.toLowerCase() === wanted)).sort((a, b) => a.rank - b.rank || b.at - a.at);
+  if (hits.length) return { ...hits[0], others: hits.slice(1) };
+  const near = similar(name, all.flatMap((x) => x.names.slice(1).filter(Boolean).concat(x.name.startsWith("asm-") ? x.name : [])));
+  throw new Problem(`no model "${name}" on the page${near.length ? `. Similar: ${near.join(", ")}` : ""}. For a file, give its path, ending in .stl`);
+}
+async function ask(url) {
+  let r;
+  try { r = await fetch(url + "/api/models", { signal: AbortSignal.timeout(20000) }); } catch (e) {
+    throw new Problem(e.name === "TimeoutError" ? `the page at ${url} does not answer; look at its log, or give the path of an STL file instead` : `the page is not running at ${url}; start it, or give the path of an STL file instead`);
+  }
+  if (!r.ok) throw new Problem(`the page at ${url} answered ${r.status}`);
+  return r.json();
+}
+async function readStl(file) {
+  const s = await stat(file).catch(() => null);
+  if (!s) throw new Problem(`no such file: ${file}`);
+  const body = s.isFile() && /\.stl$/i.test(file) && await readFile(file);
+  if (!body || !wholeStl(body) || !(body.length > 84 && body.length === 84 + 50 * body.readUInt32LE(80) || body.includes("vertex"))) throw new Problem(`not an STL file, or not a complete one: ${file}`);
+}
+
+/** Take pictures of a model.
+ *  model:  a name on the page, or the path of an STL file (with a / or ending in .stl)
+ *  views:  some of VIEWS. cuts: [{ axis: "x", at: 12.5 }]. at: [x, y, z] with radius: only this spot. All in the file's own mm.
+ *          None of these: one sheet with every view. With cuts, views says from where to look at them.
+ *  apart, pose, compare: the exploded view, a figure's pose by name, the difference with the previous version.
+ *  out:    folder for the PNG files; a new temporary one if missing. url: the page. signal: stops it early.
+ *  Returns { name, where, others, size, low, high, volume (mm³), openEdges (0: closed), parts, notes, files: [{ file, what }] }. */
+export async function takePictures({ model, views = [], cuts = [], at, radius, apart = false, pose = "", compare = false, out, url = `http://127.0.0.1:${process.env.MODELS_PORT || 8795}`, signal }) {
+  const chrome = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+  const wrong = views.find((x) => !VIEWS.includes(x));
+  if (wrong !== undefined) throw new Problem(`no view "${wrong}". Views: ${VIEWS.join(", ")}`);
+  if (cuts.some((c) => !["x", "y", "z"].includes(c.axis) || !Number.isFinite(c.at))) throw new Problem("a cut needs an axis and a position, such as x=12.5");
+  if (at && !(at.length === 3 && at.every(Number.isFinite))) throw new Problem("--at needs three numbers, such as 10,20,5");
+  if (radius !== undefined && !(at && radius > 0)) throw new Problem("--radius needs --at, and must be more than 0");
+  if (compare && (apart || pose) || apart && pose) throw new Problem("--apart, --pose and --compare can't be combined");
+  if (at && (apart || pose)) throw new Problem("--at can't be combined with --apart or --pose: the parts are not where the file has them");
+  const isFile = model.includes("/") || (/\.stl$/i.test(model) && existsSync(model));
+  if (isFile) await readStl(model);
+  if (!existsSync(chrome)) throw new Problem(`Google Chrome is missing: ${chrome}. Install it, or set CHROME to the program of another Chrome or Chromium`);
+  const { default: puppeteer } = await import("puppeteer-core").catch(() => { throw new Problem(`puppeteer-core is missing; run "npm install" in ${import.meta.dirname}`); });
+
+  const work = await mkdtemp(path.join(tmpdir(), "model-shot-work-"));
+  let site, browser, over = false; // promises, so that what is still starting is stopped too
+  const goOn = () => { if (over) throw new Problem("stopped"); }; // nothing new starts once the cleaning has begun
+  const stopped = AbortSignal.any([AbortSignal.timeout(180000), ...(signal ? [signal] : [])]);
+  const aborted = new Promise((_, no) => stopped.addEventListener("abort", () => no(signal?.aborted ? signal.reason : new Problem("gave up after 3 minutes")), { once: true }));
+  const job = async () => {
+    const launched = () => (goOn(), browser = puppeteer.launch({ executablePath: chrome, headless: true, pipe: true, userDataDir: path.join(work, "profile"), handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false }));
+    let hit;
+    if (isFile) {
+      launched().catch(() => {}); // both take a moment, so start them together
+      const stem = path.basename(model).replace(/\.stl$/i, "");
+      await mkdir(path.join(work, "models", "file"), { recursive: true });
+      await copyFile(model, path.join(work, "models", "file", "model.stl"), constants.COPYFILE_FICLONE);
+      await mkdir(path.join(work, "layouts"));
+      await Promise.all([["config.json", { roots: [{ label: "檔案", dir: path.join(work, "models"), depth: 1 }], hosts: [] }], ["layouts/layouts.json", []], ["tune.json", []]].map(([name, body]) => writeFile(path.join(work, name), JSON.stringify(body))));
+      goOn();
+      site = serve(work, { MODELS_QUICK: "1" });
+      ({ url } = await site);
+      const { models } = await ask(url);
+      if (!models.length) throw new Problem(`could not read ${model}`);
+      hit = { id: models[0].id, name: stem, where: path.resolve(model), others: [] };
+    } else {
+      hit = find(model, await ask(url));
+      launched().catch(() => {});
+    }
+    const page = await (await browser).newPage(), errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.evaluateOnNewDocument(() => { localStorage.setItem("unit", "mm"); localStorage.setItem("lang", "zh"); });
+    await page.goto(url + "/?shot", { waitUntil: "load" });
+    await page.waitForFunction(() => window.viewer, { timeout: 25000, polling: 30 }).catch(() => { throw new Problem(`the page at ${url} can't take pictures; it may be older than this command${errors.length ? ` (${errors[0]})` : ""}`); });
+    const made = await page.evaluate(drawInPage, { id: hit.id, name: isFile ? hit.name : "", views: [...new Set(views)], cuts, at, radius: at ? radius ?? 10 : undefined, apart, pose, compare });
+    if (made.problem) throw new Problem(made.problem);
+    goOn();
+    const folder = out ? path.resolve(out) : await mkdtemp(path.join(tmpdir(), "model-shot-")), base = hit.name.replace(/[^\p{L}\p{N}._-]+/gu, "_"), files = [];
+    await mkdir(folder, { recursive: true });
+    for (const { name, what, png } of made.pictures) {
+      const file = path.join(folder, `${[base, name.replace(/[^\p{L}\p{N}._-]+/gu, "_")].filter(Boolean).join("_")}.png`);
+      await writeFile(file, Buffer.from(png, "base64"));
+      files.push({ file, what });
+    }
+    return { name: hit.name, where: hit.where, others: hit.others.map(({ id, where }) => ({ id, where })), ...made.facts, notes: made.notes, files };
+  };
+  const working = job();
+  working.catch(() => {});
+  try { return await Promise.race([working, aborted]); } finally {
+    over = true;
+    const close = async (b) => {
+      const p = b.process(), late = setTimeout(() => p?.kill("SIGKILL"), 4000);
+      await b.close().catch(() => p?.kill("SIGKILL"));
+      clearTimeout(late);
+    };
+    await Promise.all([browser?.then(close, () => {}), site?.then((s) => s.stop(), () => {})]);
+    await Promise.race([working.catch(() => {}), new Promise((r) => setTimeout(r, 2000))]); // it may still be writing there
+    await rm(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+}
+
+// The command. model-tasks.py has checked and packed the options.
+if (process.argv[1] && import.meta.filename === realpathSync(process.argv[1])) {
+  const stop = new AbortController();
+  for (const [name, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) process.on(name, () => { process.exitCode = code; stop.abort(new Problem("stopped")); });
+  const n = (x, digits = 2) => String(Number(x.toFixed(digits)) || 0);
+  try {
+    const r = await takePictures({ ...JSON.parse(process.argv[2]), signal: stop.signal });
+    console.log(`${r.name}（${r.where}）`);
+    for (const o of r.others) console.log(`   同名的還有 ${o.id}：${o.where}`);
+    console.log(`大小 ${r.size.map((x) => n(x)).join(" × ")} mm（${["X", "Y", "Z"].map((a, k) => `${a} ${n(r.low[k])}~${n(r.high[k])}`).join("，")}）`);
+    console.log(`體積 ${n(r.volume / 1000)} cm³`);
+    const some = (parts, most) => parts.slice(0, most).map((p) => p.name + (p.times > 1 ? ` ×${p.times}` : "")).join("、") + (parts.length > most ? `，還有 ${parts.length - most} 種` : "");
+    console.log(r.openEdges ? `沒有封閉：有 ${r.openEdges} 條邊沒接好${r.parts.length > 1 ? `（${some(r.parts.filter((p) => p.openEdges), 6)}）` : ""}，體積和剖面的填色可能不對` : "封閉");
+    if (r.parts.length > 1) console.log(`零件 ${some(r.parts, 12)}`);
+    for (const x of r.notes) console.log(`注意：${x}`);
+    for (const f of r.files) console.log(`圖（${f.what}）：${f.file}`);
+  } catch (e) {
+    console.error(e instanceof Problem ? e.message : e);
+    process.exitCode ||= 1;
+  }
+  process.exit(); // an interrupted page load would keep a timer for half a minute
+}

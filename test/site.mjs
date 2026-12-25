@@ -1,9 +1,9 @@
 // A private copy of the site on its own port, with made-up models in a temporary folder.
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { serve } from "../serve.mjs";
 
 // A box as an ASCII STL, like OpenSCAD writes.
 export function box(w, d, h, place = (p) => p) {
@@ -13,10 +13,6 @@ export function box(w, d, h, place = (p) => p) {
 }
 export async function site() {
   const dir = await mkdtemp(path.join(tmpdir(), "models-viewer-test-"));
-  const probe = createServer().listen(0, "127.0.0.1");
-  await new Promise((r) => probe.once("listening", r));
-  const { port } = probe.address();
-  await new Promise((r) => probe.close(r));
   const put = async (rel, body, age = 60) => {
     const f = path.join(dir, rel), t = Date.now() / 1000 - age;
     await mkdir(path.dirname(f), { recursive: true });
@@ -36,18 +32,8 @@ export async function site() {
   await put("tune.json", JSON.stringify([{ project: "demo", scad: "block.scad",
     controls: { tall: { label: "高度", variable: "tall", from: "block.scad", min: 5, max: 200, step: 0.5, hint: "提示" }, hole: { label: "孔", variable: "hole", from: "block.scad", min: 0, max: 30, step: 0.05, hint: "提示" } },
     models: { block: { controls: ["tall", "hole"], set: { part: "block" }, empty: { scad: "block.scad", set: { part: "thin" } } } } }]));
-  let log = "";
-  const start = async () => {
-    const p = spawn(process.execPath, [path.join(import.meta.dirname, "..", "server.mjs")], { env: { ...process.env, MODELS_PORT: port, MODELS_CONFIG: path.join(dir, "config.json"),
-      MODELS_LAYOUTS: path.join(dir, "layouts"), MODELS_TUNE: path.join(dir, "tune.json"), MODELS_VERSIONS: path.join(dir, "versions"), MODELS_PRINTLOG: path.join(dir, "printlog"), MODELS_MARKS: path.join(dir, "marks"), MODEL_TASKS_FILE: path.join(dir, "tasks.jsonl") } });
-    for (const s of [p.stdout, p.stderr]) s.on("data", (d) => { log += d; });
-    for (let i = 0; !log.includes("listening"); i++) { if (i > 100) throw new Error("server did not start: " + log); await new Promise((r) => setTimeout(r, 100)); }
-    return p;
-  };
-  let server = await start();
-  const url = `http://127.0.0.1:${port}`;
-  const stop = async () => { if (server.exitCode === null && !server.killed) { server.kill(); await new Promise((r) => server.once("exit", r)); } };
-  return { dir, url, put, stop, log: () => log,
+  const { url, stop, log } = await serve(dir);
+  return { dir, url, put, stop, log,
     // The command the AIs use.
     tasks: (...args) => execFileSync(process.env.MODELS_PYTHON || "python3.14", [path.join(import.meta.dirname, "..", "model-tasks.py"), ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, MODEL_TASKS_FILE: path.join(dir, "tasks.jsonl"), MODELS_PRINTLOG: path.join(dir, "printlog"), MODELS_MARKS: path.join(dir, "marks") } }),
     models: async () => (await fetch(url + "/api/models")).json(),

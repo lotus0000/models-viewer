@@ -1483,7 +1483,11 @@ addEventListener("keydown", (e) => {
   if (act) { e.preventDefault(); act(); }
 });
 
-try {
+// `model-tasks shot` opens the page as /?shot and takes its pictures through this (shot.mjs). Nothing opens by itself then.
+if (new URLSearchParams(location.search).has("shot")) {
+  await loadModels();
+  window.viewer = { THREE, renderer, scene, lamp, plane, cutLines, info, store, models, open, setApart, compare, changeCut, get shown() { return shown; } };
+} else try {
   await loadModels();
   const real = models.filter((m) => !m.parts);
   const first = models.find((m) => "#" + m.id === location.hash) || real.filter((m) => m.kind === "main").sort((a, b) => b.mtime - a.mtime)[0] || real[0];
