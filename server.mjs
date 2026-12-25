@@ -324,10 +324,12 @@ async function readPictures() {
 const idOf = (file) => createHash("sha256").update(file).digest("hex").slice(0, 16);
 
 const slices = new Map();
-let index = new Map(), keeping = Promise.resolve(), scanning = null, scannedAt = 0;
-function scan() {
+let index = new Map(), keeping = Promise.resolve(), scanning = null, scannedAt = 0, following = null;
+// `now`: a scan that begins after this moment, for someone who has just written a file.
+function scan(now = false) {
+  if (now && scanning) return (following ||= scanning.catch(() => {}).then(() => { following = null; return scan(true); }));
   if (scanning) return scanning;
-  if (Date.now() - scannedAt < 3000) return Promise.resolve();
+  if (!now && Date.now() - scannedAt < 3000) return Promise.resolve();
   return (scanning = (async () => {
     const next = new Map(), designs = [];
     const rules = JSON.parse(await readFile(NAMES, "utf8"));
@@ -553,7 +555,7 @@ export const server = http.createServer(async (req, res) => {
     if (req.method !== "GET" && req.method !== "HEAD") return send(405, "text/plain", "not allowed");
     if (QUICK && url.pathname === "/api/running") return send(200, "text/plain", QUICK.id); // cli.mjs asks before it starts another one
     if (url.pathname === "/api/models") {
-      await scan();
+      await scan(url.searchParams.has("now"));
       const list = [...index.values(), ...pictures.values()].map((hit) => { const { hash, key, ...m } = hit.info; return { ...m, plates: platesOf(hit), v: versionOf(hit), log: logOf(hit) }; }).sort((a, b) => a.order - b.order || b.mtime - a.mtime);
       const body = JSON.stringify({ models: list, layouts: [...layouts.values()].map(({ tag, failed, ...x }) => x), english: await english(), ...(QUICK && { absent: ABSENT }) });
       return await sendCached(req, res, "application/json", "models", body, async () => body);

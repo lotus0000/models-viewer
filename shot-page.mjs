@@ -50,6 +50,31 @@ export async function drawInPage({ id, name, views, cuts, at, radius, apart, pos
     for (let i = 0; i < p.length; i += 9) sum += p[i] * (p[i + 4] * p[i + 8] - p[i + 5] * p[i + 7]) + p[i + 1] * (p[i + 5] * p[i + 6] - p[i + 3] * p[i + 8]) + p[i + 2] * (p[i + 3] * p[i + 7] - p[i + 4] * p[i + 6]);
     return sum / 6;
   }
+  // How far a point is from the nearest surface, and whether it is inside the material (the surface is then all around it).
+  function offSurface(point) {
+    let least = Infinity, around = 0;
+    const p = [new Vector3(), new Vector3(), new Vector3()], [ab, ac, n, q] = [0, 0, 0, 0].map(() => new Vector3());
+    for (const x of v.shown.children) {
+      const a = x.geometry.attributes.position.array;
+      x.updateWorldMatrix(true, false);
+      for (let i = 0; i < a.length; i += 9) {
+        p.forEach((c, k) => c.fromArray(a, i + k * 3).applyMatrix4(x.matrixWorld).sub(point)); // the point is now 0, 0, 0
+        const [la, lb, lc] = p.map((c) => c.length());
+        around += 2 * Math.atan2(p[0].dot(q.crossVectors(p[1], p[2])), la * lb * lc + p[0].dot(p[1]) * lc + p[1].dot(p[2]) * la + p[2].dot(p[0]) * lb);
+        n.crossVectors(ab.subVectors(p[1], p[0]), ac.subVectors(p[2], p[0]));
+        if (n.lengthSq()) { // straight above the triangle
+          n.normalize();
+          const h = n.dot(p[0]);
+          if (Math.abs(h) < least && p.every((c, k) => q.subVectors(p[(k + 1) % 3], c).cross(ab.copy(n).multiplyScalar(h).sub(c)).dot(n) >= 0)) least = Math.abs(h);
+        }
+        p.forEach((c, k) => { // or nearest to one of its edges
+          ab.subVectors(p[(k + 1) % 3], c);
+          least = Math.min(least, q.copy(c).addScaledVector(ab, Math.min(1, Math.max(0, -c.dot(ab) / (ab.lengthSq() || 1)))).length());
+        });
+      }
+    }
+    return { mm: least, inside: Math.abs(around) > 2 * Math.PI };
+  }
   // One entry a part: a figure's part may have a shape for each colour, and an assembly may use a part several times.
   const pieces = new Map();
   for (const x of v.shown.children) {
@@ -70,6 +95,10 @@ export async function drawInPage({ id, name, views, cuts, at, radius, apart, pos
   const facts = { size: own.size.toArray(), low: own.low.toArray(), high: own.high.toArray(), volume: sum("volume"), openEdges: sum("openEdges"), parts };
 
   const notes = [];
+  if (at && m.picture !== "png") {
+    const away = offSurface(new Vector3(...at).add(own.shift));
+    if (away.mm > 0.05 && !(away.inside && cuts.some((c) => Math.abs(at["xyz".indexOf(c.axis)] - c.at) < 0.05))) notes.push(`--at 這一點不在表面上，在模型${away.inside ? "裡面" : "外面"}，離最近的表面 ${round(away.mm)} mm`);
+  }
   if (apart || pose) {
     const { rig } = v.shown.userData;
     if (apart && !m.parts && !v.shown.children[0].userData.part) return fail("--apart: this model is one part, so it can't be taken apart");

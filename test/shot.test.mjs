@@ -52,6 +52,7 @@ before(async () => {
   await s.put("projects/demo/hollow.stl", hollow);
   await s.put("projects/demo/open.stl", box(10, 10, 10).replace(/facet[\s\S]*?endfacet\n/, ""));
   await s.put("projects/demo/changing.stl", box(20, 20, 10));
+  await s.put("projects/demo/swap.stl", box(20, 20, 10));
   await s.put(`versions/prints/${"a".repeat(64)}.glb`, figure());
   await s.put(`versions/prints/${"a".repeat(64)}.json`, JSON.stringify({ name: "x.3mf", at: 1, title: "手辦", figure: true, series: "Robot", label: "whole", colors: ["#ff0000"] }));
   await nextScan();
@@ -104,6 +105,27 @@ test("pictures", { skip, concurrency: 4 }, async (t) => {
       const hidden = await shoot("hollow", { at: [20, 25, 10], radius: 5 });
       assert.match(hidden.notes.join(), /擋住/);
       assert.deepEqual((await shoot("hollow", { at: [20, 30, 5] })).notes, []); // the back is seen from behind by itself
+    }),
+    t.test("a spot that is not on the surface is said, with the distance", async () => {
+      const said = async (o) => (await shoot("hollow", o)).notes.join();
+      assert.match(await said({ at: [42, 15, 10] }), /外面，離最近的表面 2 mm/);
+      assert.match(await said({ at: [43, 34, 10] }), /外面，離最近的表面 5 mm/); // from an edge
+      assert.match(await said({ at: [2, 15, 10], views: ["front"] }), /裡面，離最近的表面 2 mm/);
+      assert.match(await said({ at: [20, 15, 10], views: ["front"] }), /外面，離最近的表面 5 mm/); // in the closed room
+      assert.doesNotMatch(await said({ at: [40, 15, 10] }), /表面/);
+      assert.doesNotMatch(await said({ at: [2, 15, 10], cuts: [{ axis: "y", at: 15 }] }), /表面/); // on the cut face
+      assert.match(await said({ at: [42, 15, 10], cuts: [{ axis: "y", at: 15 }] }), /離最近的表面 2 mm/);
+    }),
+    t.test("a file that was replaced a moment ago is shown as it is now", async () => {
+      for (const h of [12, 17, 23]) {
+        await s.models(); // the page has just looked
+        await s.put("projects/demo/fresh.stl", box(20, 20, h), 0);
+        const [a, b] = await Promise.all([shoot("fresh"), shoot("fresh", { views: ["front"] })]);
+        assert.deepEqual([a.size[2], b.size[2]], [h, h]);
+      }
+      await s.models();
+      await s.put("projects/demo/swap.stl", box(20, 20, 15), 0);
+      assert.match((await shoot("swap", { compare: true, views: ["front"] })).notes.join("\n"), /體積 4\.00 → 6\.00/);
     }),
     t.test("an assembly, put together and apart", async () => {
       const r = await shoot("asm-demo"), apart = await shoot("asm-demo", { apart: true, views: ["front"] }), p = await picture(apart.files[0]);

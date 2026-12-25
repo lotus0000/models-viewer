@@ -40,7 +40,7 @@ function find(name, { models, layouts }) {
 }
 async function ask(url) {
   let r;
-  try { r = await fetch(url + "/api/models", { signal: AbortSignal.timeout(20000) }); } catch (e) {
+  try { r = await fetch(url + "/api/models?now", { signal: AbortSignal.timeout(20000) }); } catch (e) {
     throw new Problem(e.name === "TimeoutError" ? `the page at ${url} does not answer; look at its log, or give the path of an STL file instead` : `the page is not running at ${url}; start it, or give the path of an STL file instead`);
   }
   if (!r.ok) throw new Problem(`the page at ${url} answered ${r.status}`);
