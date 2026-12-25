@@ -1,7 +1,7 @@
 import * as THREE from "/three.js";
 import { el, lang, learn, len, said, sized, store, t, translate, unit, when } from "/base.js";
 import { openSettings, reopenSettings } from "/settings.js";
-import { crossing, ends, follow, meant, places, put as putAt, within } from "/twist.js";
+import { bend, crossing, ends, follow, gather, meant, places, put as putAt, settle, within } from "/twist.js";
 
 const $ = (s) => document.querySelector(s);
 translate(document.body);
@@ -253,7 +253,8 @@ async function loadPicture(m) {
     return new { 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array }[a.componentType](b.slice(a.byteOffset || 0).buffer, 0, n);
   };
   // A figure has a mesh for each part (its name, and in `extras.apart` how far it moves, in mm with Z up), with one shape per colour.
-  // A figure with joints also has them, and a few poses, in the file's own `extras`; `extras.joint` of a part is the one it hangs on. See twist.js.
+  // A figure with joints also has them, and a few poses, in the file's own `extras`; `extras.joint` of a part is the one it hangs on.
+  // `extras.chain` of a part is the chain it is, with `extras.link` for each of its shapes. See twist.js.
   const all = await Promise.all(doc.meshes.flatMap((mesh) => mesh.primitives.map(async (p) => {
     const g = new THREE.BufferGeometry(), pbr = doc.materials[p.material].pbrMetallicRoughness;
     const turned = (i, scale) => { const s = read(i), o = new Float32Array(s.length); for (let k = 0; k < s.length; k += 3) { o[k] = s[k] * scale; o[k + 1] = -s[k + 2] * scale; o[k + 2] = s[k + 1] * scale; } return new THREE.BufferAttribute(o, 3); };
@@ -264,7 +265,7 @@ async function loadPicture(m) {
     const image = pbr.baseColorTexture && doc.images[doc.textures[pbr.baseColorTexture.index].source];
     const geometry = g.toNonIndexed();
     if (!geometry.attributes.normal) geometry.computeVertexNormals(); // flat faces
-    return { geometry, part: mesh.extras?.apart && mesh, map: image && await texture(new Blob([bytes(doc.bufferViews[image.bufferView])], { type: image.mimeType })),
+    return { geometry, part: mesh.extras?.apart && mesh, link: p.extras?.link, map: image && await texture(new Blob([bytes(doc.bufferViews[image.bufferView])], { type: image.mimeType })),
       color: pbr.baseColorFactor && "#" + new THREE.Color(...pbr.baseColorFactor.slice(0, 3)).getHexString() };
   })));
   return Object.assign(all, { rig: doc.extras?.joints && { poses: {}, turned: {}, ...doc.extras } });
@@ -275,8 +276,8 @@ async function build(m) {
   if (m.picture) {
     const group = new THREE.Group(), pieces = await loadPicture(m);
     group.userData.rig = pieces.rig;
-    for (const { geometry, map, part, color: own } of pieces) {
-      const x = solid(geometry, { kind: 0, place: { ...ALONE[0], ...part?.extras }, part, model: m, fixed: own || "#ffffff" });
+    for (const { geometry, map, part, link, color: own } of pieces) {
+      const x = solid(geometry, { kind: 0, place: { ...ALONE[0], ...part?.extras }, part, link, model: m, fixed: own || "#ffffff" });
       if (map) x.material.map = map;
       group.add(x);
     }
@@ -316,9 +317,10 @@ function arrange(group, apart) {
 }
 function pose({ children, userData: { rig } }) {
   rig.at = places(rig.joints, rig.turned, rig.body);
+  rig.bent = Object.fromEntries(Object.entries(rig.chains || {}).map(([name, chain]) => [name, bend(chain, rig.at)]));
   for (const x of children) {
-    const { joint = "", still } = x.userData.part.extras;
-    if (!still) new THREE.Matrix4().set(...rig.at[joint], 0, 0, 0, 1).decompose(x.position, x.quaternion, x.scale);
+    const { joint = "", chain, still } = x.userData.part.extras;
+    if (!still) new THREE.Matrix4().set(...(chain ? rig.bent[chain].links[x.userData.link] : rig.at[joint]), 0, 0, 0, 1).decompose(x.position, x.quaternion, x.scale);
   }
 }
 function dispose(group) {
@@ -356,7 +358,7 @@ poseBtn.onclick = () => {
 
 // Twist: drag a part and its joint turns with it, as far as it really can. The sliders do the same, one for each way the joint turns.
 const twistBtn = $("#twist"), twister = $("#twister");
-let twisting = false, joint = "", grabbed = null, bumped = [];
+let twisting = false, joint = "", grabbed = null;
 function setTwisting(on) {
   twisting = on;
   if (on) {
@@ -375,33 +377,31 @@ function setTwisting(on) {
 twistBtn.onclick = () => { setTwisting(!twisting); fit(camera.position.clone().sub(controls.target)); };
 function showJoint() {
   const rig = shown?.userData.rig, on = twisting && rig;
-  bumped = on ? crossing(rig.joints, rig.at, shown.children.filter((x) => !x.userData.part.extras.still).map((x) => {
-    if (!x.geometry.boundingBox) x.geometry.computeBoundingBox();
-    const { min, max } = x.geometry.boundingBox;
-    return { joint: x.userData.part.extras.joint || "", points: x.geometry.attributes.position.array, low: min.toArray(), high: max.toArray() };
-  })) : [];
+  if (on) rig.gathered ||= gather(shown.children.flatMap(({ geometry, userData: { part: { extras: { joint = "", chain, still } } } }) => (chain || still ? [] : [{ joint, points: geometry.attributes.position.array }])));
+  const bumped = on ? crossing(rig.joints, rig.at, rig.gathered) : [];
+  const tight = on ? Object.keys(rig.bent).filter((name) => rig.bent[name].tight) : [];
   if (rig) for (const x of shown.children) {
-    const name = x.userData.part.extras.joint || "", still = x.userData.part.extras.still;
-    x.material.emissive.set(!still && bumped.some((b) => b.includes(name)) ? 0x8a1500 : on && joint && name === joint ? 0x7a5200 : 0);
+    const { joint: name = "", chain, still } = x.userData.part.extras;
+    x.material.emissive.set((chain ? tight.includes(chain) : !still && bumped.some((b) => b.includes(name))) ? 0x8a1500 : on && joint && name === joint ? 0x7a5200 : 0);
   }
   if (!on) return draw();
   const own = rig.joints[joint] || { turns: [] }, { turns } = own, now = turns.map((_, i) => rig.turned[joint]?.[i] || 0), end = ends(own, now);
   if (twister.dataset.joint !== joint || !twister.firstChild) { // the sliders stay while one is held
     twister.dataset.joint = joint;
     twister.replaceChildren(el("div", {}, el("strong", { textContent: joint ? said(joint) : t("拖曳零件，它的關節就會跟著轉") }), ...(joint ? [el("button", { type: "button", textContent: t("轉回原位"), onclick: () => turnTo(turns.map(() => 0)) })] : [])),
-      ...turns.map((x) => el("label", {}, said(x.name), el("input", { type: "range", min: x.min, max: x.max, step: 0.5, oninput: () => turnTo([...twister.querySelectorAll("input")].map((i) => Number(i.value))) }), el("output"))), el("small", { role: "status" }));
+      ...turns.map((x) => el("label", {}, said(x.name), el("input", { type: "range", min: x.min, max: x.max, step: x.step || 0.5, oninput: () => turnTo([...twister.querySelectorAll("input")].map((i) => Number(i.value))) }), el("output"))), el("small", { role: "status" }));
   }
   twister.querySelectorAll("label").forEach((l, i) => {
     l.querySelector("input").value = now[i];
     l.querySelector("output").textContent = `${Math.round(now[i])}°` + (end[i] ? t("（到底）") : "");
   });
-  const [a, b] = bumped[0] || [];
-  twister.lastChild.textContent = !bumped.length ? "" : t("{a}碰到{b}，實物轉不到這裡", { a: said(a) || t("身體"), b: said(b) || t("身體") }) + (bumped.length > 1 ? t("（還有 {n} 處）", { n: bumped.length - 1 }) : "");
+  const wrong = [...bumped.map(([a, b]) => t("{a}碰到{b}，實物轉不到這裡", { a: said(a) || t("身體"), b: said(b) || t("身體") })), ...tight.map((a) => t("{a}拉緊了，實物轉不到這裡", { a: said(a) }))];
+  twister.lastChild.textContent = (wrong[0] || "") + (wrong.length > 1 ? t("（還有 {n} 處）", { n: wrong.length - 1 }) : "");
   draw();
 }
 function turnTo(angles) {
   const { rig } = shown.userData;
-  rig.turned[joint] = within(rig.joints[joint], angles);
+  rig.turned[joint] = settle(rig.joints[joint], angles);
   pose(shown);
   shown.updateMatrixWorld(true);
   if (cut.on) applyCut();

@@ -212,12 +212,16 @@ test("a figure keeps its own colours", { skip }, async () => {
 test("a figure comes apart, and a click names the part in all its colours", { skip }, async () => {
   // Two boxes of 20 mm next to each other; the right one has two colours and moves 30 mm away. It hangs on a joint at its back left edge.
   const corner = (x, z) => [[x, z, 0], [x + 0.02, z, 0], [x + 0.02, z, 0.02], [x, z, 0.02]].flat(), quad = (x) => new Float32Array([...corner(x, 0), ...corner(x, 0.01)]);
-  const order = new Uint32Array([0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6]), bin = Buffer.concat([quad(0), quad(0.02), order].map((a) => Buffer.from(a.buffer)));
+  // A belt of two links goes from one to the other, inside them, hanging back in the middle.
+  const link = (from, to) => { const [u, v] = [to[0] - from[0], to[1] - from[1]].map((d, _, all) => (d / Math.hypot(...all)) * 2); return new Float32Array([9, 9.5].flatMap((z) => [[from, -1], [to, -1], [to, 1], [from, 1]].flatMap(([p, s]) => [p[0] - v * s, z, p[1] + u * s])).map((mm) => mm / 1000)); };
+  const order = new Uint32Array([0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6]), bin = Buffer.concat([quad(0), quad(0.02), order, link([10, 18], [20, 11.4]), link([20, 11.4], [30, 18])].map((a) => Buffer.from(a.buffer)));
   const shape = (points, material) => ({ attributes: { POSITION: points }, indices: 2, material });
   const joints = { 右臂: { at: [20, 0, 0], turns: [{ name: "左右擺", axis: [0, 0, 1], min: -30, max: 90 }] } }, poses = { 走路: { turned: { 右臂: [90] } } };
-  let json = JSON.stringify({ extras: { joints, poses }, accessors: [0, 1].map((i) => ({ bufferView: i, componentType: 5126, count: 8, type: "VEC3" })).concat({ bufferView: 2, componentType: 5125, count: 12, type: "SCALAR" }),
-    bufferViews: [[0, 96], [96, 96], [192, 48]].map(([byteOffset, byteLength]) => ({ byteOffset, byteLength })), materials: [[1, 0, 0, 1], [0, 0, 1, 1]].map((baseColorFactor) => ({ pbrMetallicRoughness: { baseColorFactor } })),
-    meshes: [{ name: "左塊 · 第 1 盤", extras: { apart: [0, 0, 0] }, primitives: [shape(0, 0)] }, { name: "右塊 · 第 2 盤", extras: { apart: [30, 0, 0], joint: "右臂" }, primitives: [shape(1, 0), shape(1, 1)] }] });
+  const chains = { 帶子: { from: { at: [10, -18, 9] }, to: { on: "右臂", at: [30, -18, 9] }, axis: [0, 0, -1], hinges: [[20, -11.4, 9]], min: -66.8, max: 60 } };
+  let json = JSON.stringify({ extras: { joints, poses, chains }, accessors: [0, 1, 2, 3, 4].map((i) => (i === 2 ? { bufferView: i, componentType: 5125, count: 12, type: "SCALAR" } : { bufferView: i, componentType: 5126, count: 8, type: "VEC3" })),
+    bufferViews: [[0, 96], [96, 96], [192, 48], [240, 96], [336, 96]].map(([byteOffset, byteLength]) => ({ byteOffset, byteLength })), materials: [[1, 0, 0, 1], [0, 0, 1, 1]].map((baseColorFactor) => ({ pbrMetallicRoughness: { baseColorFactor } })),
+    meshes: [{ name: "左塊 · 第 1 盤", extras: { apart: [0, 0, 0] }, primitives: [shape(0, 0)] }, { name: "右塊 · 第 2 盤", extras: { apart: [30, 0, 0], joint: "右臂" }, primitives: [shape(1, 0), shape(1, 1)] },
+      { name: "帶子 · 第 1 盤", extras: { apart: [0, 0, 0], chain: "帶子" }, primitives: [3, 4].map((points, i) => ({ ...shape(points, 1), extras: { link: i } })) }] });
   json += " ".repeat((4 - (Buffer.byteLength(json) % 4)) % 4);
   const chunk = Buffer.from(json), word = (...n) => Buffer.from(new Uint32Array(n).buffer), base = "versions/prints/" + "c".repeat(64);
   await s.put(base + ".glb", Buffer.concat([word(0x46546c67, 2, 28 + chunk.length + bin.length, chunk.length, 0x4e4f534a), chunk, word(bin.length, 0x4e4942), bin]));
@@ -257,7 +261,8 @@ test("a figure comes apart, and a click names the part in all its colours", { sk
   await page.click("[data-v=top]");
   const together = await names();
   assert.ok(together.has("｜左塊 · 第 1 盤") && together.has("｜右塊 · 第 2 盤"), [...together].join());
-  const shot = async () => (await page.$("canvas")).screenshot({ encoding: "base64" }), before = await shot();
+  const shot = async () => { const { x, y, width, height } = await (await page.$("canvas")).boundingBox(); return page.screenshot({ encoding: "base64", clip: { x, y: y + 70, width, height: height - 270 } }); }; // only the model: the controls over it are not drawn the same every time
+  const before = await shot();
   await page.click("#apart");
   assert.equal(await pressed("#apart"), "true");
   await settle();
@@ -296,8 +301,18 @@ test("a figure comes apart, and a click names the part in all its colours", { sk
   const slide = (to) => page.$eval("#twister input", (i, v) => { i.value = v; i.dispatchEvent(new Event("input")); }, to);
   await slide(200);
   assert.equal(await angle(), "90°（到底）");
+  // The belt went along, and says it is too short for this.
+  assert.equal(await text("#twister small"), "帶子拉緊了，實物轉不到這裡");
+  await page.click("#twist");
+  await page.click("[data-v=top]");
+  await settle();
+  await page.mouse.click(x + width / 2 + 4 * mm, y + height / 2 - 6 * mm);
+  assert.equal(await page.$eval("#info summary i", (e) => e.textContent), "｜帶子 · 第 1 盤");
+  await page.click("#twist");
+  await page.mouse.click(...at(10, 16)); // the right block is behind the left one's edge now
+  assert.equal(await text("#twister strong"), "右臂");
   await page.click("#twister button");
-  assert.equal(await angle(), "0°");
+  assert.deepEqual([await angle(), await text("#twister small")], ["0°", ""]);
   await page.click("#pose"); // the first press puts a figure turned by hand back
   assert.equal(await text("#pose"), "姿勢");
   await page.click("#twist");

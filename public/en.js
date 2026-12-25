@@ -6,7 +6,7 @@ export const words = {
   "視角": "Views", "斜角": "Angled", "上面": "Top", "下面": "Bottom", "正面": "Front", "側面": "Side", "任務的標記": "Marks of the task",
   "標記": "Mark", "點位置": "Point", "畫線": "Draw", "復原": "Undo", "要 AI 做什麼": "What should the AI do", "要 AI 做什麼？例如：1 太薄，2 加圓角": "E.g. 1 too thin, 2 rounder", "存成任務": "Save as task",
   "量尺寸": "Measure", "剖面": "Section", "拆開": "Explode", "姿勢": "Pose", "姿勢：{name}": "Pose: {name}", "自訂": "custom", "扭動": "Twist", "拖曳零件，它的關節就會跟著轉": "Drag a part and its joint turns with it", "轉回原位": "Reset", "（到底）": " (end)", "身體": "Body",
-  "{a}碰到{b}，實物轉不到這裡": "{a} runs into {b}; the real one cannot turn this far", "（還有 {n} 處）": " (and {n} more {n|place|places})", "顏色": "Colour", "列印紀錄": "Print records", "快速鍵 {key}": "Shortcut {key}",
+  "{a}碰到{b}，實物轉不到這裡": "{a} runs into {b}; the real one cannot turn this far", "{a}拉緊了，實物轉不到這裡": "{a} is pulled tight; the real one cannot turn this far", "（還有 {n} 處）": " (and {n} more {n|place|places})", "顏色": "Colour", "列印紀錄": "Print records", "快速鍵 {key}": "Shortcut {key}",
   // settings
   "關閉": "Close", "語言": "Language", "尺寸單位": "Units", "公釐 mm": "Millimetres (mm)", "公分 cm": "Centimetres (cm)", "公尺 m": "Metres (m)",
   "層高和「調整尺寸」固定用 mm，和切片軟體、設計檔一致。": "Layer height and “Adjust size” always use mm, like slicers and the design files.",

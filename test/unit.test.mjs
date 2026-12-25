@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { readLayout } from "../layouts.mjs";
 import { pack, wholeStl } from "../mesh.mjs";
 import { area, split, volume } from "../public/compare.js";
-import { crossing, ends, follow, meant, places, put, within } from "../public/twist.js";
+import { bend, crossing, ends, follow, gather, meant, places, put, settle, shift, within } from "../public/twist.js";
 import { box } from "./site.mjs";
 
 const HERE = path.join(import.meta.dirname, "..");
@@ -101,6 +101,45 @@ test("a joint stops at its limits", () => {
   assert.deepEqual(within({ turns: lean }, []), [0, 0, 0]);
   assert.deepEqual([ends({ turns: lean }, [10, 0, -90]), ends({ turns: lean, round: true }, [a, b, c]), ends({ turns: lean, round: true }, [5, 5, 0])], [[true, false, true], [true, true, false], [false, false, false]]);
 });
+test("a ball goes as far as was measured each way, a clicking joint stops on its clicks", () => {
+  // Measured in four ways around a middle: far to the right and up, little to the left and down. It shrinks to half of that when turned.
+  const turns = [30, 30, 20].map((max) => ({ ...TURN, min: -max, max })), ball = { turns, round: true, room: [[-20, [0, 0], [5, 5, 5, 5]], [0, [4, 2], [20, 10, 8, 6]], [20, [4, 2], [10, 5, 4, 3]]] };
+  near(within(ball, [30, 2, 0]), [24, 2, 0]);
+  near(within(ball, [4, -30, 0]), [4, -4, 0]);
+  near(within(ball, [30, 2, 10]), [19, 2, 10]); // between two measured turns
+  near(within(ball, [-30, 0, -20]), [-5, 0, -20]);
+  near(within(ball, [10, 5, 0]), [10, 5, 0]); // inside, nothing changes
+  const [a, b] = within(ball, [30, 28, 0]); // between right and up the end is on the line from one to the other
+  assert.ok(Math.abs((a - 4) / 20 + (b - 2) / 10 - 1) < 1e-9 && Math.abs((a - 4) / (b - 2) - 1) < 1e-9);
+  assert.deepEqual([ends(ball, [24, 2, 0]), ends(ball, [10, 5, 20])], [[true, false, false], [true, true, true]]);
+  near(within({ ...ball, room: [[0, [1, 1], [0, 0, 5, 5]]] }, [9, 9, 0]), [1, 1, 0]); // no room at all that way
+  const knee = { turns: [{ ...TURN, min: 0, max: 18, step: 9 }] };
+  assert.deepEqual([[4], [5], [14], [40], [-3]].map((v) => settle(knee, v)[0]), [0, 9, 18, 18, 0]);
+  assert.deepEqual(settle(ball, [10, 5, 0]), [10, 5, 0]);
+});
+test("a chain bends until its ends meet the parts it joins", () => {
+  // Five links of 10 mm along x between the body and a slider that hangs 50 mm away, a little bent to begin with.
+  const joints = { arm: { at: [0, 0, 0], turns: [TURN] }, far: { at: [0, 0, 0], turns: [TURN] } }, ten = (a) => [Math.cos(a) * 10, 0, Math.sin(a) * 10], points = [[0, 0, 0]];
+  for (const a of [0.4, 0.2, 0, -0.2, -0.4]) points.push(points.at(-1).map((v, i) => v + ten(a)[i]));
+  const deg = (0.2 * 180) / Math.PI, chain = { from: { at: points[0] }, to: { on: "far", at: points[5] }, axis: [0, 1, 0], hinges: points.slice(1, 5), min: -deg, max: 40 }, body = places(joints, {});
+  const at = (x, y, z) => ({ ...body, far: shift([x, y, z]) }), whole = ({ links }) => links.every((m, i) => { near(put(m, points[i]), i ? put(links[i - 1], points[i]) : put(m, points[i])); return true; }); // each link still holds the next
+  const rest = bend(chain, body);
+  rest.links.forEach((m, i) => put(m, points[i]).forEach((v, k) => assert.ok(Math.abs(v - points[i][k]) < 1e-3))); // as it was made
+  assert.equal(rest.tight, false);
+  for (const way of [[-20, 0, 0], [-8, 9, 0], [-10, -5, 12]]) {
+    const bent = bend(chain, at(...way)), end = put(bent.links[4], points[5]);
+    assert.ok(Math.hypot(...end.map((v, i) => v - points[5][i] - way[i])) < 1e-3, `${end} for ${way}`);
+    near(put(bent.links[0], points[0]), points[0]);
+    assert.ok(whole(bent) && !bent.tight);
+  }
+  assert.ok(put(bend(chain, at(-20, 0, 0)).links[2], points[2])[2] > points[2][2] + 3); // it bends further the way it was bent
+  const pulled = bend(chain, at(20, 0, 0)), end = put(pulled.links[4], points[5]);
+  assert.ok(pulled.tight && whole(pulled));
+  near([Math.hypot(...end).toFixed(3)], [50]); // straight, and no longer than it is
+  // It goes along with what it hangs on.
+  const lifted = shift([0, 0, 7]), moved = bend(chain, { "": lifted, arm: lifted, far: lifted });
+  moved.links.forEach((m, i) => assert.ok(Math.hypot(...put(m, points[i]).map((v, k) => v - points[i][k] - (k === 2 ? 7 : 0))) < 1e-3));
+});
 test("a joint turns until the grabbed spot is under the pointer", () => {
   const arm = { at: [0, 0, 0], turns: [TURN] }, seen = (joint, spot) => (a) => put(places({ joint }, { joint: a }).joint, spot).slice(0, 2);
   assert.ok(Math.abs(follow(arm, [0], seen(arm, [100, 0, 0]), [60, 80])[0] - 53.1) < 0.2);
@@ -121,8 +160,8 @@ test("a drag moves the turn that goes that way, a ball leans and turns as it is 
 });
 test("parts that run into each other are found, neighbours are not", () => {
   const joints = { arm: { at: [0, 0, 0], turns: [TURN] }, hand: { on: "arm", at: [10, 0, 0], turns: [TURN] }, leg: { at: [0, 30, 0], turns: [TURN] } };
-  const block = (joint, x, y) => { const { positions } = unpack(pack(Buffer.from(box(10, 10, 10)))); return { joint, points: positions.map((v, i) => v + [x, y, 0.5 * y][i % 3]), low: [x, y, 0.5 * y], high: [x + 10, y + 10, 0.5 * y + 10] }; };
-  const parts = [block("arm", 0, 1), block("hand", 5, 2), block("leg", -11, 9)], hit = (turned) => crossing(joints, places(joints, turned), parts);
+  const block = (joint, x, y) => { const { positions } = unpack(pack(Buffer.from(box(10, 10, 10)))); return { joint, points: positions.map((v, i) => v + [x, y, 0.5 * y][i % 3]) }; };
+  const parts = gather([block("arm", 0, 1), block("hand", 5, 2), block("leg", -11, 9), block("leg", 60, 60)]), hit = (turned) => crossing(joints, places(joints, turned), parts);
   assert.deepEqual(hit({}), []); // the arm and the hand overlap, as a joint does
   assert.deepEqual(hit({ arm: [90] }), [["arm", "leg"], ["hand", "leg"]]);
   assert.deepEqual(hit({ arm: [90], leg: [90] }), []);
