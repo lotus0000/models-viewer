@@ -25,14 +25,14 @@ const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), "public")
 const NAMES = process.env.MODELS_NAMES || path.join(PUBLIC, "..", "names.json");
 const RECORDS = places(process.env, path.join(PUBLIC, "..")), { printlog: PRINTLOG, marks: MARKS } = RECORDS; // tasks, marks and print records
 // depth: 1 = <root>/<project>/..., 2 = <root>/<project>/<worktree>/...
-const { roots: ROOTS, hosts, openscad = "/opt/homebrew/bin/openscad", lumina: LUMINA, quick: QUICK } = JSON.parse(await readFile(process.env.MODELS_CONFIG || path.join(PUBLIC, "..", "config.json"), "utf8"));
+const { roots: ROOTS, hosts, openscad = "/opt/homebrew/bin/openscad", lumina: LUMINA, quick: QUICK, skip = [] } = JSON.parse(await readFile(process.env.MODELS_CONFIG || path.join(PUBLIC, "..", "config.json"), "utf8"));
 // QUICK is set when cli.mjs started the server for someone's own folders: the page then follows the browser's language,
 // big folders open sooner, and programs that are not installed (openscad or slicer is null) are named on the page.
 const ABSENT = QUICK && {
   ...(openscad === null && { openscad: "要在這裡調整尺寸，請安裝 OpenSCAD（openscad.org），再重新啟動" }),
   ...(QUICK.slicer === null && { slicer: "要切片，請安裝 Bambu Studio" }),
 };
-const SKIP = new Set(["archive", "node_modules", "venv", "__pycache__", "site-packages", "Library"]);
+const SKIP = new Set(["archive", "node_modules", "venv", "__pycache__", "site-packages", "Library", ...skip]); // folder names that are never looked into
 if (QUICK) SKIP.delete("archive");
 const HOSTS = new Set([...hosts, `127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 const ORIGINS = new Set([...hosts.map((h) => `https://${h}`), `http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);

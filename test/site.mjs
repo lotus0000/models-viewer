@@ -19,7 +19,7 @@ export async function site() {
     await writeFile(f, body);
     await utimes(f, t, t);
   };
-  await put("config.json", JSON.stringify({ roots: [{ label: "專案", dir: path.join(dir, "projects"), depth: 1 }], hosts: [], openscad: process.env.MODELS_OPENSCAD || "/opt/homebrew/bin/openscad" }));
+  await put("config.json", JSON.stringify({ roots: [{ label: "專案", dir: path.join(dir, "projects"), depth: 1 }], hosts: [], skip: ["left out"], openscad: process.env.MODELS_OPENSCAD || "/opt/homebrew/bin/openscad" }));
   await put("projects/demo/base.stl", box(40, 30, 5));
   await put("projects/demo/lid.stl", box(40, 30, 3, ([x, y, z]) => [x + 1, 2 - z, y + 3]), 90);
   await put("projects/demo/design.scad", design(5));

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { readdir } from "node:fs/promises";
+import { rm, readdir } from "node:fs/promises";
 import { get } from "node:http";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -22,6 +22,12 @@ test("the page points at files by content, and they may be kept for good", async
   for (const l of links) assert.match((await raw(l)).headers["cache-control"], /immutable/);
   assert.match((await raw("/app.js?v=0000000000000000")).headers["cache-control"], /no-cache/);
   assert.match((await raw("/app.js")).body.toString(), /from "\/three\.js\?v=[0-9a-f]{16}"/);
+});
+test("folders named in the settings are left out, wherever they are", async () => {
+  for (const f of ["left out/a.stl", "demo/left out/deep/b.stl", "left out too/c.stl"]) await s.put(`projects/${f}`, box(5, 5, 5));
+  const { models } = await (await fetch(s.url + "/api/models?now")).json();
+  assert.deepEqual(["a", "b", "c"].filter((n) => models.some((m) => m.stem === n)), ["c"]);
+  await rm(`${s.dir}/projects/left out too`, { recursive: true });
 });
 test("text is compressed, and unchanged text is not sent again", async () => {
   for (const url of ["/", "/api/models", "/api/tasks"]) {

@@ -11,6 +11,7 @@
       "depth": 2
     }
   ],
+  "skip": [],
   "hosts": [
     "models.example.com"
   ],

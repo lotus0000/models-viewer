@@ -52,6 +52,8 @@ cp config.example.json config.json   # 填入模型資料夾和網域
 npm start                            # 預設 port 8795，可用 MODELS_PORT 更改
 ```
 
+`config.json` 的 `skip` 是一份資料夾名稱清單，例如 `["examples"]`，不管在哪一層都會略過。改完要重新啟動。
+
 `config.json` 有你的本機路徑和網域，已列在 `.gitignore`，不要提交。`tasks.jsonl`、`versions/`、`printlog/`、`marks/` 也一樣。
 
 這樣啟動時，頁面一開始是繁體中文，可以用搜尋旁的設定按鈕改成英文。

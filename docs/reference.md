@@ -52,6 +52,8 @@ cp config.example.json config.json   # fill in your model folders and domain
 npm start                            # port 8795 by default; change it with MODELS_PORT
 ```
 
+`skip` in `config.json` is a list of folder names that are left out wherever they are, such as `["examples"]`. Restart after changing it.
+
 `config.json` holds your local paths and domain. It is in `.gitignore`; do not commit it. The same goes for `tasks.jsonl`, `versions/`, `printlog/` and `marks/`.
 
 Started this way, the page opens in Traditional Chinese. The settings button beside the search box changes it to English.
