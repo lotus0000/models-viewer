@@ -39,4 +39,4 @@ jobs:
         run: npm test
       # The other tests start the page in a way that was never tried on Windows.
       - if: runner.os == 'Windows'
-        run: node --test test/unit.test.mjs test/cli.test.mjs
+        run: node --test test/unit.test.mjs test/cli.test.mjs test/tasks.test.mjs

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -41,4 +41,14 @@ test("wrong use is refused without writing anything", async () => {
   const where = at("wrong");
   for (const args of [["add", "x"], ["add", " ", "--by=Tester"], ["add", "x", "--by=Tester", "--status=later"], ["log", "9", "--by=Tester", "--type=note", "--text=x"], ["what"]]) assert.notEqual((await command(where, ...args)).code, 0, args.join(" "));
   assert.equal(readTasks(where).size, 0);
+});
+test("only a project that the page of these tasks does not know is warned about", async () => {
+  const where = at("names"), add = (project) => command(where, "add", "x", "--by=Tester", "--next=x", `--project=${project}`), names = (body) => writeFile(path.join(dir, "names", "names.json"), body);
+  await mkdir(path.join(dir, "names"));
+  assert.equal((await add("anything")).err, ""); // no names.json: nothing is known
+  await names("[]");
+  assert.equal((await add("anything")).err, "");
+  await names('[{ "title": "lamp" }]');
+  assert.equal((await add("lamp")).err, "");
+  assert.match((await add("lmap")).err, /^warning: project "lmap".*Folders: lamp, /);
 });

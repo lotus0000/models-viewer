@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The task list on the command line, for the AIs. `model-tasks --help` explains it.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { OWNER, places, readMarks, readPrints, readTasks, Refused, RESULTS, STATUSES, TYPES, writeTask } from "./tasks.mjs";
 
@@ -275,8 +275,10 @@ function save({ cmd, id, title, by, type, text, status, project, model: models, 
   const hold = Object.fromEntries(holds.map((h) => { const [m, ...why] = h.split("="); return [m.trim().replace(/\.stl$/, ""), why.join("=").trim()]; }));
   if (!Object.entries(hold).every(([m, why]) => m && why)) throw new Refused("--hold needs MODEL=WHY");
   const t = writeTask(at, { id: cmd === "log" ? id : undefined, title, by, type, text, status, project, models, hold, ready, next, ask: ask ? json(ask) : undefined, answers: answers && JSON.parse(answers), marks: drawn, when });
-  const known = [...JSON.parse(readFileSync(process.env.MODELS_NAMES || path.join(import.meta.dirname, "names.json"), "utf8")).map((x) => x.title), "手辦"];
-  if (t.project && !known.includes(t.project)) console.error(`warning: project "${t.project}" is not a folder on the page, so this shows only under 看全部. Folders: ${known.join(", ")}`);
+  // The names of the page these tasks belong to. Without them nothing is known about its folders.
+  const { MODELS_NAMES, MODEL_TASKS_FILE } = process.env, names = MODELS_NAMES || path.join(MODEL_TASKS_FILE ? path.dirname(MODEL_TASKS_FILE) : import.meta.dirname, "names.json");
+  const rules = existsSync(names) ? JSON.parse(readFileSync(names, "utf8")) : [], known = [...rules.map((x) => x.title), "手辦"];
+  if (rules.length && t.project && !known.includes(t.project)) console.error(`warning: project "${t.project}" is not a folder on the page, so this shows only under 看全部. Folders: ${known.join(", ")}`);
   if (!t.next && t.status !== "done") console.error("tip: add --next '<一句白話：現在要主人做什麼>', shown under the title on the page");
   console.log(`saved to task ${t.id}`);
 }

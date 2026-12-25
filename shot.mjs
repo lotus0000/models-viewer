@@ -2,13 +2,30 @@
 // The page draws them, in a hidden Chrome with a profile of its own that is thrown away afterwards.
 import { constants, existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { wholeStl } from "./mesh.mjs";
 import { serve } from "./serve.mjs";
 import { drawInPage } from "./shot-page.mjs";
 
 export const VIEWS = ["front", "back", "left", "right", "top", "bottom", "iso"];
+// What the pictures and their descriptions say in English. The axes' names stay, so a view's own name is enough.
+const ENGLISH = {
+  前: "", 右: "", 後: "", 左: "", 上: "", 下: "", 斜: "", "放大到填滿，不照比例尺": "enlarged to fit, not to scale", 拆開: "taken apart", "姿勢：{pose}": "pose: {pose}",
+  "和上一版比較（綠：新增，紅：移除）": "compared with the previous version (green: added, red: removed)", 沒有封閉: "not closed", 封閉: "closed", 全部角度: "every side", "剖面 {cut}": "section {cut}",
+  看得到這一點的斜角: "an angle from which the spot can be seen", " 被擋住": " hidden", 每個方向: "any side", "{view}看不到 --at 這一點，前面有東西擋住；可以加 --cut 剖開": "the spot can't be seen from {view}, something is in front of it; a cut can open the model there",
+  "--at 這一點不在表面上，在模型{side}，離最近的表面 {n} mm": "the spot is not on the surface: it is {side} the model, {n} mm from the nearest surface", 裡面: "inside", 外面: "outside",
+  "{what}：這個範圍裡沒有東西": "{what}: nothing is in this area", "剖面 {cut}，從 {view} 看": "section {cut}, seen from {view}", "{view}，以標記點為中心": "{view}, centred on the spot", 以標記點為中心: "centred on the spot",
+};
+/** Chrome or Chromium: the one CHROME names, or where it is usually installed. */
+export function findChrome(env = process.env) {
+  if (env.CHROME) return env.CHROME;
+  const mac = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+  const places = process.platform === "darwin" ? [mac, path.join(homedir(), mac), "/Applications/Chromium.app/Contents/MacOS/Chromium"]
+    : process.platform === "win32" ? [env.ProgramFiles, env["ProgramFiles(x86)"], env.LOCALAPPDATA].filter(Boolean).map((d) => path.join(d, "Google\\Chrome\\Application\\chrome.exe"))
+    : (env.PATH || "").split(path.delimiter).flatMap((d) => ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"].map((n) => path.join(d, n)));
+  return places.find((f) => existsSync(f)) || places[0];
+}
 // Something the person or AI who asked can put right. The message says how.
 export class Problem extends Error {}
 
@@ -57,11 +74,11 @@ async function readStl(file) {
  *  model:  a name on the page, or the path of an STL file (with a / or ending in .stl)
  *  views:  some of VIEWS. cuts: [{ axis: "x", at: 12.5 }]. at: [x, y, z] with radius: only this spot. All in the file's own mm.
  *          None of these: one sheet with every view. With cuts, views says from where to look at them.
- *  apart, pose, compare: the exploded view, a figure's pose by name, the difference with the previous version.
+ *  apart, pose, compare: the exploded view, a figure's pose by name, the difference with the previous version. english: labels and notes in English.
  *  out:    folder for the PNG files; a new temporary one if missing. url: the page. signal: stops it early.
  *  Returns { name, where, others, size, low, high, volume (mm³), openEdges (0: closed), parts, notes, files: [{ file, what }] }. */
-export async function takePictures({ model, views = [], cuts = [], at, radius, apart = false, pose = "", compare = false, out, url = `http://127.0.0.1:${process.env.MODELS_PORT || 8795}`, signal }) {
-  const chrome = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+export async function takePictures({ model, views = [], cuts = [], at, radius, apart = false, pose = "", compare = false, english = false, out, url = `http://127.0.0.1:${process.env.MODELS_PORT || 8795}`, signal }) {
+  const chrome = findChrome();
   const wrong = views.find((x) => !VIEWS.includes(x));
   if (wrong !== undefined) throw new Problem(`no view "${wrong}". Views: ${VIEWS.join(", ")}`);
   if (cuts.some((c) => !["x", "y", "z"].includes(c.axis) || !Number.isFinite(c.at))) throw new Problem("a cut needs an axis and a position, such as x=12.5");
@@ -81,7 +98,7 @@ export async function takePictures({ model, views = [], cuts = [], at, radius, a
   const aborted = new Promise((_, no) => stopped.addEventListener("abort", () => no(signal?.aborted ? signal.reason : new Problem("gave up after 3 minutes")), { once: true }));
   const job = async () => {
     const launched = () => (goOn(), browser = puppeteer.launch({ executablePath: chrome, headless: true, pipe: true, userDataDir: path.join(work, "profile"), handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false }));
-    let hit;
+    let hit, names = {};
     if (isFile) {
       launched().catch(() => {}); // both take a moment, so start them together
       const stem = path.basename(model).replace(/\.stl$/i, "");
@@ -96,15 +113,17 @@ export async function takePictures({ model, views = [], cuts = [], at, radius, a
       if (!models.length) throw new Problem(`could not read ${model}`);
       hit = { id: models[0].id, name: stem, where: path.resolve(model), others: [] };
     } else {
-      hit = find(model, await ask(url));
+      const all = await ask(url);
+      names = all.english || {}; // the names of the models
+      hit = find(model, all);
       launched().catch(() => {});
     }
     const page = await (await browser).newPage(), errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
-    await page.evaluateOnNewDocument(() => { localStorage.setItem("unit", "mm"); localStorage.setItem("lang", "zh"); });
+    await page.evaluateOnNewDocument((lang) => { localStorage.setItem("unit", "mm"); localStorage.setItem("lang", lang); }, english ? "en" : "zh");
     await page.goto(url + "/?shot", { waitUntil: "load" });
     await page.waitForFunction(() => window.viewer, { timeout: 25000, polling: 30 }).catch(() => { throw new Problem(`the page at ${url} can't take pictures; it may be older than this command${errors.length ? ` (${errors[0]})` : ""}`); });
-    const made = await page.evaluate(drawInPage, { id: hit.id, name: isFile ? hit.name : "", views: [...new Set(views)], cuts, at, radius: at ? radius ?? 10 : undefined, apart, pose, compare });
+    const made = await page.evaluate(drawInPage, { id: hit.id, name: isFile ? hit.name : "", views: [...new Set(views)], cuts, at, radius: at ? radius ?? 10 : undefined, apart, pose, compare, words: english ? { ...names, ...ENGLISH } : {} });
     if (made.problem) throw new Problem(made.problem);
     goOn();
     const folder = out ? path.resolve(out) : await mkdtemp(path.join(tmpdir(), "model-shot-")), base = hit.name.replace(/[^\p{L}\p{N}._-]+/gu, "_"), files = [];

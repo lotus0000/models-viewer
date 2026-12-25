@@ -5,6 +5,9 @@
 ## Files
 
 - `cli.mjs`: the one command (`npx`). It finds the installed programs, makes a config file and starts the server.
+- `mcp.mjs`: what AI agents use (`models-viewer mcp`), see below.
+- `tasks.mjs`: reads and writes the tasks, marks and print records, for the page, `model-tasks` and `mcp.mjs`.
+- `shot.mjs`, `shot-page.mjs`: the pictures for AI agents, taken by the page in a hidden Chrome.
 - `server.mjs`: the Node server, local only. It scans the folders listed in `config.json`.
 - `public/`: the page. Rotation, sizes, colours, collapsible folders, task panel, print info and downloads.
 - `examples/`: the example project that `--demo` opens, with its own settings.
@@ -22,6 +25,14 @@
 - `config.json` in it is written again at every start.
 - The page follows the browser's language. Copies of earlier versions are made after the list is shown, so big folders open sooner.
 - Starting it again for the same folders opens the page that is already running.
+
+## For AI agents (MCP)
+
+- `models-viewer mcp [folder ...]` talks to the agent's program over stdin and stdout. Without a folder it uses the one it is started in. `--demo` uses the example.
+- Six tools: `list_models`, `look_at_model`, `list_tasks` and `read_task` only read; `add_task` and `update_task` write to the task list. None of them changes a model file.
+- If the page for these folders is open already, it is used. If not, it runs as long as the agent's program does. Each folder keeps its own port, so links stay right.
+- Pictures need Chrome or Chromium. `CHROME` says where it is if it is not found. Everything else works without.
+- It understands MCP 2026-07-28 and the versions from 2024-11-05 on.
 
 ## Install with a config file
 

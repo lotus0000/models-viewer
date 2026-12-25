@@ -1,9 +1,10 @@
 // The part of shot.mjs that runs inside the page (opened as /?shot), with the page's own models, sections and poses.
 // It is sent there as text, so it can use nothing from outside this function.
 // Pictures have no perspective, so one scale is right everywhere in them.
-export async function drawInPage({ id, name, views, cuts, at, radius, apart, pose, compare }) {
+export async function drawInPage({ id, name, views, cuts, at, radius, apart, pose, compare, words }) {
   const v = window.viewer, { THREE, renderer, scene } = v, { Vector3 } = THREE;
   const PAPER = "#eef1f4", DARK = "#1d2733", INK = "#e6197f", FONT = "-apple-system, 'PingFang TC', sans-serif", FINE = 2; // drawn twice as large, then shrunk
+  const t = (zh, values = {}) => (words[zh] ?? zh).replace(/\{(\w+)\}/g, (_, k) => values[k]); // words: the English, or nothing
   const fail = (problem) => ({ problem });
   const round = (n, digits = 2) => String(Number(n.toFixed(digits)) || 0);
 
@@ -97,7 +98,7 @@ export async function drawInPage({ id, name, views, cuts, at, radius, apart, pos
   const notes = [];
   if (at && m.picture !== "png") {
     const away = offSurface(new Vector3(...at).add(own.shift));
-    if (away.mm > 0.05 && !(away.inside && cuts.some((c) => Math.abs(at["xyz".indexOf(c.axis)] - c.at) < 0.05))) notes.push(`--at 這一點不在表面上，在模型${away.inside ? "裡面" : "外面"}，離最近的表面 ${round(away.mm)} mm`);
+    if (away.mm > 0.05 && !(away.inside && cuts.some((c) => Math.abs(at["xyz".indexOf(c.axis)] - c.at) < 0.05))) notes.push(t("--at 這一點不在表面上，在模型{side}，離最近的表面 {n} mm", { side: t(away.inside ? "裡面" : "外面"), n: round(away.mm) }));
   }
   if (apart || pose) {
     const { rig } = v.shown.userData;
@@ -123,8 +124,8 @@ export async function drawInPage({ id, name, views, cuts, at, radius, apart, pos
   const Z = new Vector3(0, 0, 1), front = new Vector3(...((m.parts && m.front) || [0, -1, 0])).setZ(0).normalize(), right = new Vector3(-front.y, front.x, 0);
   const corner = (r, f, z) => new Vector3().addScaledVector(right, r).addScaledVector(front, 1.3 * f).addScaledVector(Z, 0.9 * z).normalize();
   const VIEWS = {
-    front: { word: "前", d: front, up: Z }, right: { word: "右", d: right, up: Z }, back: { word: "後", d: front.clone().negate(), up: Z }, left: { word: "左", d: right.clone().negate(), up: Z },
-    top: { word: "上", d: Z, up: front.clone().negate() }, bottom: { word: "下", d: Z.clone().negate(), up: front }, iso: { word: "斜", d: corner(1, 1, 1), up: Z },
+    front: { word: t("前"), d: front, up: Z }, right: { word: t("右"), d: right, up: Z }, back: { word: t("後"), d: front.clone().negate(), up: Z }, left: { word: t("左"), d: right.clone().negate(), up: Z },
+    top: { word: t("上"), d: Z, up: front.clone().negate() }, bottom: { word: t("下"), d: Z.clone().negate(), up: front }, iso: { word: t("斜"), d: corner(1, 1, 1), up: Z },
   };
   const across = (n, side) => Math.abs(n.x) * side.x + Math.abs(n.y) * side.y + Math.abs(n.z) * side.z;
   function look({ d, up }) {
@@ -235,13 +236,13 @@ export async function drawInPage({ id, name, views, cuts, at, radius, apart, pos
     pen.stroke();
     return write(pen, `${round(long, 4)} mm`, x + w + 10, y + 6, { bold: true });
   }
-  const title = name || `${m.series ? m.series + " " : ""}${m.stem || (m.parts ? m.title + " " : "") + m.label}`;
-  const state = [apart && "拆開", pose && `姿勢：${pose}`, compare && "和上一版比較（綠：新增，紅：移除）"].filter(Boolean).join(" · ");
-  const about = [`${facts.size.map((n) => round(n)).join(" × ")} mm`, ...(m.picture === "png" ? [] : [`${round(facts.volume / 1000)} cm³`, facts.openEdges ? "沒有封閉" : "封閉"]), state].filter(Boolean).join("  ·  ");
+  const title = name || `${m.series ? m.series + " " : ""}${m.stem || (m.parts ? t(m.title) + " " : "") + t(m.label)}`;
+  const state = [apart && t("拆開"), pose && t("姿勢：{pose}", { pose }), compare && t("和上一版比較（綠：新增，紅：移除）")].filter(Boolean).join(" · ");
+  const about = [`${facts.size.map((n) => round(n)).join(" × ")} mm`, ...(m.picture === "png" ? [] : [`${round(facts.volume / 1000)} cm³`, t(facts.openEdges ? "沒有封閉" : "封閉")]), state].filter(Boolean).join("  ·  ");
   const head = (pen, w, more) => write(pen, [more, about].filter(Boolean).join("  ·  "), write(pen, title, 24, 36, { bold: true, px: 22, most: w * 0.5 }) + 18, 36, { most: w - pen.measureText(title).width - 66 });
   // Which way the axes run, with the size along them.
   function caption(pen, name, see, x, y, most) {
-    const from = write(pen, `${name} ${VIEWS[name].word}`, x, y, { bold: true }) + 12;
+    const from = write(pen, `${name} ${VIEWS[name].word}`.trim(), x, y, { bold: true }) + 12;
     if (axis(see.x)) write(pen, `→${axis(see.x)} ${round(see.w, 1)}  ↑${axis(see.y)} ${round(see.h, 1)}`, from, y, { px: 15, most: x + most - from });
   }
 
@@ -291,10 +292,10 @@ export async function drawInPage({ id, name, views, cuts, at, radius, apart, pos
       draw(pen, see[name], x - 3, second + line, w + 6, Math.max(30, b * s) + 6, s, see[name].middle);
       x += w + gap;
     }
-    write(pen, "放大到填滿，不照比例尺", write(pen, "iso 斜", x, second + 18, { bold: true }) + 12, second + 18, { px: 15 });
+    write(pen, t("放大到填滿，不照比例尺"), write(pen, `iso ${VIEWS.iso.word}`.trim(), x, second + 18, { bold: true }) + 12, second + 18, { px: 15 });
     draw(pen, see.iso, x, second + line, wide - edge - x, deep, Math.min((wide - edge - x - 8) / see.iso.w, (deep - 8) / see.iso.h), see.iso.middle);
     ruler(pen, edge, canvas.height - 26, s);
-    return { name: "", what: "全部角度", png: png() };
+    return { name: "", what: t("全部角度"), png: png() };
   }
   // Is anything between the spot and the eye? What a section took away does not count.
   function blocked(d) {
@@ -314,11 +315,11 @@ export async function drawInPage({ id, name, views, cuts, at, radius, apart, pos
   function single(name, view, cut) {
     const see = look(view), target = spot || see.middle, box = spot ? { w: radius * 2, h: radius * 2 } : see;
     const scale = Math.min((spot ? 1000 : 1400) / box.w, 1000 / box.h), w = Math.max(900, box.w * scale + 48), h = Math.max(160, box.h * scale + 16);
-    const legend = colours(scratch, w), { canvas, pen, png } = sheet(w, h + 142 + legend), y0 = 90 + legend, words = cut ? `剖面 ${cut.axis}=${round(cut.at, 3)}` : "";
-    head(pen, w, words);
+    const legend = colours(scratch, w), { canvas, pen, png } = sheet(w, h + 142 + legend), y0 = 90 + legend, section = cut ? t("剖面 {cut}", { cut: `${cut.axis}=${round(cut.at, 3)}` }) : "";
+    head(pen, w, section);
     colours(pen, w, true);
     if (VIEWS[name]) caption(pen, name, see, 24, 74 + legend, w - 48);
-    else write(pen, "看得到這一點的斜角", 24, 74 + legend, { bold: true });
+    else write(pen, t("看得到這一點的斜角"), 24, 74 + legend, { bold: true });
     const seen = draw(pen, see, 0, y0, w, h, scale, target, cut);
     ruler(pen, 24, canvas.height - 24, scale);
     if (spot) {
@@ -332,16 +333,16 @@ export async function drawInPage({ id, name, views, cuts, at, radius, apart, pos
         pen.stroke();
       }
       pen.setLineDash([]);
-      write(pen, `(${at.map((n) => round(n)).join(", ")})${hidden ? " 被擋住" : ""}`, x + 30, y - 26, { bold: true, color: INK });
-      if (hidden) notes.push(`${VIEWS[name] ? name : "每個方向"}看不到 --at 這一點，前面有東西擋住；可以加 --cut 剖開`);
+      write(pen, `(${at.map((n) => round(n)).join(", ")})${hidden ? t(" 被擋住") : ""}`, x + 30, y - 26, { bold: true, color: INK });
+      if (hidden) notes.push(t("{view}看不到 --at 這一點，前面有東西擋住；可以加 --cut 剖開", { view: VIEWS[name] ? name : t("每個方向") }));
     }
-    if (!seen) notes.push(`${words || name}：這個範圍裡沒有東西`);
+    if (!seen) notes.push(t("{what}：這個範圍裡沒有東西", { what: section || name }));
     return { png: png() };
   }
 
   const pictures = [], extra = [apart && "apart", pose && "pose-" + pose, compare && "compare"].filter(Boolean), tag = at ? [`at_${at.map((n) => round(n)).join("_")}`] : [];
   const add = (names, what, made) => pictures.push({ ...made, name: [...extra, ...names].join("_"), what });
-  if (!views.length && !cuts.length && !at) add([], "全部角度", whole());
+  if (!views.length && !cuts.length && !at) add([], t("全部角度"), whole());
   for (const cut of cuts) {
     const k = "xyz".indexOf(cut.axis), from = low.getComponent(k), to = high.getComponent(k);
     if (!(cut.at > from && cut.at < to)) return fail(`--cut ${cut.axis}=${cut.at} misses the model, which spans ${cut.axis.toUpperCase()} ${round(from)} to ${round(to)}`);
@@ -350,10 +351,10 @@ export async function drawInPage({ id, name, views, cuts, at, radius, apart, pos
     for (const name of views.length ? views : [straight]) {
       const toward = VIEWS[name].d.getComponent(k), keep = toward > 0.001 ? -1 : toward < -0.001 ? 1 : k === 1 ? 1 : -1; // take away the side nearer to the eye
       v.changeCut({ on: true, axis: k, at: (cut.at - from) / (to - from), flip: keep !== (k === 1 ? 1 : -1) });
-      add([`${cut.axis}${cut.at}`, ...(views.length ? [name] : []), ...tag], `剖面 ${cut.axis}=${cut.at}，從 ${name} 看`, single(name, VIEWS[name], { ...cut }));
+      add([`${cut.axis}${cut.at}`, ...(views.length ? [name] : []), ...tag], t("剖面 {cut}，從 {view} 看", { cut: `${cut.axis}=${cut.at}`, view: name }), single(name, VIEWS[name], { ...cut }));
     }
   }
-  if (!cuts.length) for (const name of views) add([name, ...tag], at ? `${name}，以標記點為中心` : name, single(name, VIEWS[name]));
-  if (!cuts.length && !views.length && at) add(tag, "以標記點為中心", single("", bestView()));
+  if (!cuts.length) for (const name of views) add([name, ...tag], at ? t("{view}，以標記點為中心", { view: name }) : name, single(name, VIEWS[name]));
+  if (!cuts.length && !views.length && at) add(tag, t("以標記點為中心"), single("", bestView()));
   return { facts, notes, pictures };
 }

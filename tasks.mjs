@@ -53,6 +53,14 @@ export function locked(at, work, patience = 10000) {
     return work();
   } finally { lock.close(); }
 }
+/** Keep a file locked until this program ends. Returns false when another program has it. */
+export function hold(file) {
+  const lock = new sqlite.DatabaseSync(file);
+  try { lock.exec("BEGIN EXCLUSIVE"); } catch (e) { lock.close(); if (/locked|busy/.test(e.message)) return false; throw e; }
+  held.push(lock); // closed when it is forgotten, so it is not
+  return true;
+}
+const held = [];
 // JSON the way the older lines have it.
 const line = (x) => (Array.isArray(x) ? `[${x.map(line).join(", ")}]` : x && typeof x === "object" ? `{${Object.entries(x).map(([k, v]) => `${JSON.stringify(k)}: ${line(v)}`).join(", ")}}` : JSON.stringify(x));
 function append(file, event) {

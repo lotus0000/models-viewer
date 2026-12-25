@@ -5,6 +5,9 @@
 ## 檔案
 
 - `cli.mjs`：一行指令（`npx`）的入口。找出裝了哪些程式、產生設定檔，再啟動伺服器。
+- `mcp.mjs`：給 AI 用的部分（`models-viewer mcp`），見下面。
+- `tasks.mjs`：讀寫任務、標記和列印紀錄，網頁、`model-tasks` 和 `mcp.mjs` 共用。
+- `shot.mjs`、`shot-page.mjs`：給 AI 看的圖，由網頁在隱藏的 Chrome 裡拍。
 - `server.mjs`：只聽本機的 Node 伺服器，掃描 `config.json` 裡的資料夾。
 - `public/`：網頁。旋轉、尺寸、顏色、可收合資料夾、任務面板、列印資訊與下載。
 - `examples/`：`--demo` 打開的範例專案，有自己的設定。
@@ -22,6 +25,14 @@ repo 裡的 `names.json`、`tune.json`、`layouts/` 是作者自己專案的設�
 - 裡面的 `config.json` 每次啟動都會重寫。
 - 頁面跟著瀏覽器的語言。舊版的備份在清單顯示之後才做，所以大資料夾打開得比較快。
 - 同一組資料夾再啟動一次，會打開已經在執行的頁面。
+
+## 給 AI 用（MCP）
+
+- `models-viewer mcp [資料夾 ...]` 用標準輸入和輸出跟 AI 的程式溝通。沒給資料夾就用啟動時所在的資料夾，`--demo` 用範例。
+- 六個工具：`list_models`、`look_at_model`、`list_tasks`、`read_task` 只讀；`add_task`、`update_task` 會寫入任務清單。都不會改模型檔案。
+- 這些資料夾的頁面已經打開時會直接用它；沒有的話，AI 的程式執行多久，頁面就開多久。每個資料夾固定用自己的埠號，連結不會變。
+- 拍圖需要 Chrome 或 Chromium，找不到時用 `CHROME` 指定。沒有也能用其他功能。
+- 支援 MCP 2026-07-28，以及 2024-11-05 之後的版本。
 
 ## 用設定檔安裝
 
