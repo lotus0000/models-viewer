@@ -335,7 +335,10 @@ function scan() {
       const files = [];
       await walk(root.dir, files);
       const groups = new Map(); // one entry per project or worktree
-      const groupOf = (file) => path.relative(root.dir, file).split(path.sep).slice(0, root.depth).join("/");
+      const groupOf = (file) => {
+        const parts = path.relative(root.dir, file).split(path.sep);
+        return root.name && parts.length === 1 ? "" : parts.slice(0, root.depth).join("/"); // "": the files in the folder itself
+      };
       for (const file of files.filter((f) => /\.stl$/i.test(f))) {
         const s = await stat(file).catch(() => null);
         if (!s) continue;

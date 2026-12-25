@@ -10,7 +10,7 @@ import { after, before, test } from "node:test";
 import puppeteer from "puppeteer-core";
 import { meshProblem, volume } from "../tune.mjs";
 import { pack } from "../mesh.mjs";
-import { box } from "./site.mjs";
+import { box, sliced } from "./site.mjs";
 
 const HERE = path.join(import.meta.dirname, ".."), CLI = path.join(HERE, "cli.mjs");
 const chrome = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -59,6 +59,15 @@ test("a folder opens without a config file, and nothing is written into it", asy
   assert.ok(existsSync(path.join(s.data, "printlog", "log.json")));
   // Other sites stay out, as with a config file.
   assert.equal((await fetch(s.url + "/api/tasks", { method: "POST", headers: { "content-type": "application/json", origin: "https://evil.example" }, body: "{}" })).status, 403);
+});
+test("a sliced file beside a model shows its print facts, and a broken one does no harm", async () => {
+  await put("sliced/cube.stl", box(10, 10, 10));
+  await put("sliced/cube_one.gcode.3mf", sliced());
+  await put("sliced/vase/vase.stl", box(20, 20, 20));
+  await put("sliced/vase/vase_one.gcode.3mf", sliced({ part: 0xfffffff0 }));
+  await put("sliced/vase/vase_two.gcode.3mf", sliced({ list: 0xfffffff0 }));
+  const s = await start(["sliced"]), { models: list } = await models(s);
+  assert.deepEqual(Object.fromEntries(list.map((m) => [m.stem, m.slices.map((x) => [x.seconds, x.grams])])), { cube: [[3600, 12.5]], vase: [] });
 });
 test("several folders, a path with spaces, and the current folder", async () => {
   const s = await start(["one", "two words"]);
