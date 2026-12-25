@@ -20,7 +20,7 @@ async function client(home, args, { env = {}, cwd = dir, hello = true } = {}) {
   await mkdir(path.join(dir, home), { recursive: true });
   const { XDG_DATA_HOME, LOCALAPPDATA, ...rest } = process.env, wait = new Map(), stray = [];
   for (const k of Object.keys(rest)) if (/^MODEL/.test(k)) delete rest[k];
-  const p = spawn(process.execPath, [path.join(HERE, "cli.mjs"), "mcp", ...args], { cwd, env: { ...rest, HOME: path.join(dir, home), USERPROFILE: path.join(dir, home), TMPDIR: path.join(dir, home), ...env } });
+  const p = spawn(process.execPath, [path.join(HERE, "cli.mjs"), "mcp", ...args], { cwd, env: { ...rest, CHROME: findChrome(), HOME: path.join(dir, home), USERPROFILE: path.join(dir, home), TMPDIR: path.join(dir, home), ...env } });
   started.push(p);
   let buffer = "", errors = "", n = 0;
   p.stderr.on("data", (d) => { errors += d; });

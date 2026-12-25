@@ -32,6 +32,7 @@ repo 裡的 `names.json`、`tune.json`、`layouts/` 是作者自己專案的設�
 - 六個工具：`list_models`、`look_at_model`、`list_tasks`、`read_task` 只讀；`add_task`、`update_task` 會寫入任務清單。都不會改模型檔案。
 - 這些資料夾的頁面已經打開時會直接用它；沒有的話，AI 的程式執行多久，頁面就開多久。每個資料夾固定用自己的埠號，連結不會變。
 - 拍圖需要 Chrome 或 Chromium，找不到時用 `CHROME` 指定。沒有也能用其他功能。
+- 在 Mac 上，每拍一次圖，Chrome 都會在 Dock 閃一下。Google 的 `chrome-headless-shell` 是沒有視窗的 Chrome，不會出現在 Dock，裝了就會優先使用：`npx @puppeteer/browsers install chrome-headless-shell@stable --path ~/.cache/puppeteer`（100 MB）。
 - 支援 MCP 2026-07-28，以及 2024-11-05 之後的版本。
 - 不用 MCP 時，clone 這個 repo 後用指令。`<資料位置>` 是啟動時印出的位置：
 

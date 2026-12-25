@@ -32,6 +32,7 @@
 - Six tools: `list_models`, `look_at_model`, `list_tasks` and `read_task` only read; `add_task` and `update_task` write to the task list. None of them changes a model file.
 - If the page for these folders is open already, it is used. If not, it runs as long as the agent's program does. Each folder keeps its own port, so links stay right.
 - Pictures need Chrome or Chromium. `CHROME` says where it is if it is not found. Everything else works without.
+- On a Mac, Chrome shows in the Dock for a moment for every picture. `chrome-headless-shell`, Google's Chrome without windows, does not, and it is used first when it is there: `npx @puppeteer/browsers install chrome-headless-shell@stable --path ~/.cache/puppeteer` (100 MB).
 - It understands MCP 2026-07-28 and the versions from 2024-11-05 on.
 - Without MCP, use the command from a clone of this repo. `<data folder>` is the one printed at the start:
 

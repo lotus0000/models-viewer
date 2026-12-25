@@ -10,11 +10,11 @@ import { after, before, test } from "node:test";
 import puppeteer from "puppeteer-core";
 import { meshProblem, volume } from "../tune.mjs";
 import { pack } from "../mesh.mjs";
-import { CHROME_ARGS } from "../shot.mjs";
+import { CHROME_ARGS, findChrome } from "../shot.mjs";
 import { box, sliced } from "./site.mjs";
 
 const HERE = path.join(import.meta.dirname, ".."), CLI = path.join(HERE, "cli.mjs");
-const chrome = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const chrome = findChrome();
 let dir, home, bare;
 const started = [];
 before(async () => {
@@ -33,7 +33,7 @@ const put = async (rel, body) => { const f = path.join(dir, rel); await mkdir(pa
 async function start(args, { cwd = dir, tools = false, own = home } = {}) {
   const { XDG_DATA_HOME, LOCALAPPDATA, ...env } = process.env;
   for (const k of Object.keys(env)) if (/^MODEL/.test(k)) delete env[k];
-  const p = spawn(process.execPath, [CLI, "--no-open", ...args], { cwd, env: { ...env, HOME: own, USERPROFILE: own, ...(!tools && { PATH: bare, MODELS_APPS: path.join(dir, "no apps") }) } });
+  const p = spawn(process.execPath, [CLI, "--no-open", ...args], { cwd, env: { ...env, CHROME: chrome, HOME: own, USERPROFILE: own, ...(!tools && { PATH: bare, MODELS_APPS: path.join(dir, "no apps") }) } });
   started.push(p);
   let out = "";
   for (const s of [p.stdout, p.stderr]) s.on("data", (d) => { out += d; });

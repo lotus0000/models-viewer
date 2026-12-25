@@ -8,10 +8,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import puppeteer from "puppeteer-core";
-import { CHROME_ARGS } from "../shot.mjs";
+import { CHROME_ARGS, findChrome } from "../shot.mjs";
 
 const HERE = import.meta.dirname, REPO = path.join(HERE, ".."), OUT = path.join(HERE, "images");
-const CHROME = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const CHROME = findChrome();
 const OPENSCAD = process.env.MODELS_OPENSCAD || "openscad";
 const WIDTH = 900, HEIGHT = 600, BAR = 54, SAYS = "The cable slot is too narrow for my plug. It needs 12 mm.";
 const home = await mkdtemp(path.join(tmpdir(), "models-viewer-record-")), frames = [];
@@ -19,7 +19,7 @@ await mkdir(OUT, { recursive: true });
 
 // Asks `models-viewer mcp` the way an agent's program does.
 async function readTask(home) {
-  const agent = spawn(process.execPath, [path.join(REPO, "cli.mjs"), "mcp", "--demo"], { env: { ...process.env, HOME: home, XDG_DATA_HOME: path.join(home, "data") }, stdio: ["pipe", "pipe", "inherit"] });
+  const agent = spawn(process.execPath, [path.join(REPO, "cli.mjs"), "mcp", "--demo"], { env: { ...process.env, HOME: home, CHROME, XDG_DATA_HOME: path.join(home, "data") }, stdio: ["pipe", "pipe", "inherit"] });
   const send = (x) => agent.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...x }) + "\n");
   try {
     send({ id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "record", version: "1" } } });
@@ -27,7 +27,7 @@ async function readTask(home) {
     for await (const line of createInterface({ input: agent.stdout })) { const m = JSON.parse(line); if (m.id === 2) return m.result.content; }
   } finally { agent.stdin.end(); }
 }
-const server = spawn(process.execPath, [path.join(REPO, "cli.mjs"), "--demo", "--no-open"], { env: { ...process.env, HOME: home, XDG_DATA_HOME: path.join(home, "data") } });
+const server = spawn(process.execPath, [path.join(REPO, "cli.mjs"), "--demo", "--no-open"], { env: { ...process.env, HOME: home, CHROME, XDG_DATA_HOME: path.join(home, "data") } });
 let browser;
 try {
   const started = await new Promise((ok, no) => { let out = ""; server.on("exit", () => no(new Error(out))); for (const s of [server.stdout, server.stderr]) s.on("data", (d) => { out += d; if (out.includes("Stop with Ctrl-C")) ok(out); }); });

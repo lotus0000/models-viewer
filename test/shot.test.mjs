@@ -11,7 +11,7 @@ import { findChrome, Problem, similar, takePictures } from "../shot.mjs";
 import { box, site } from "./site.mjs";
 
 const AT_ONCE = process.env.CI ? 2 : 4; // Chromes that draw in software on a small computer
-const chrome = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const chrome = findChrome();
 const skip = !existsSync(chrome) && "Chrome is not installed";
 const flipped = (stl) => stl.replace(/(vertex .*\n)(vertex .*\n)(vertex .*\n)/g, "$1$3$2");
 // 40 x 30 x 20 mm with a closed room of 30 x 20 x 10 mm inside.
@@ -217,8 +217,8 @@ test("the command", { skip, concurrency: AT_ONCE }, async (t) => {
       }));
     }),
     t.test("a Chrome that ends while it starts is started once more on a Mac, and then it is said", async () => {
-      const real = findChrome(), fake = path.join(dir, "chrome"), count = path.join(dir, "starts"), mac = process.platform === "darwin";
-      const ends = async (times) => { await rm(count, { force: true }); await writeFile(fake, `#!/bin/sh\necho x >> "${count}"\n[ $(wc -l < "${count}") -gt ${times} ] || kill -ABRT $$\nexec "${real}" "$@"\n`, { mode: 0o755 }); return command([file, "--view", "iso"], { CHROME: fake }); };
+      const fake = path.join(dir, "chrome"), count = path.join(dir, "starts"), mac = process.platform === "darwin";
+      const ends = async (times) => { await rm(count, { force: true }); await writeFile(fake, `#!/bin/sh\necho x >> "${count}"\n[ $(wc -l < "${count}") -gt ${times} ] || kill -ABRT $$\nexec "${chrome}" "$@"\n`, { mode: 0o755 }); return command([file, "--view", "iso"], { CHROME: fake }); };
       const once = await ends(1);
       assert.equal(once.code, mac ? 0 : 1, once.wrong);
       clean(once);
@@ -230,7 +230,7 @@ test("the command", { skip, concurrency: AT_ONCE }, async (t) => {
     }),
     t.test("a Chrome that can't draw says so, and at once", async () => {
       const fake = path.join(dir, "chrome without WebGL");
-      await writeFile(fake, `#!/bin/sh\nexec "${findChrome()}" "$@" --disable-3d-apis\n`, { mode: 0o755 });
+      await writeFile(fake, `#!/bin/sh\nexec "${chrome}" "$@" --disable-3d-apis\n`, { mode: 0o755 });
       const started = Date.now(), r = await command([file], { CHROME: fake });
       assert.equal(r.code, 1);
       assert.match(r.wrong, /^Chrome can't draw 3D on this computer.*\n$/);

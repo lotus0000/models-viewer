@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { after, before, test } from "node:test";
 import puppeteer from "puppeteer-core";
-import { CHROME_ARGS } from "../shot.mjs";
+import { CHROME_ARGS, findChrome } from "../shot.mjs";
 import { box, design, site } from "./site.mjs";
 
-const chrome = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const chrome = findChrome();
 const skip = !existsSync(chrome) && "Chrome is not installed";
 let s, browser, page, problems = [];
 // The page draws with the next frame, which comes late on a busy computer. After two frames everything asked for until now is drawn.

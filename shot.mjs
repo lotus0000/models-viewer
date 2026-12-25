@@ -1,6 +1,6 @@
 // Pictures of a model for an AI. `model-tasks shot` and the MCP server use it.
 // The page draws them, in a hidden Chrome with a profile of its own that is thrown away afterwards.
-import { constants, existsSync } from "node:fs";
+import { constants, existsSync, readdirSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -22,12 +22,19 @@ const ENGLISH = {
  *  is only half there: "Target closed". So the hidden ones make no copy. Without a graphics card Chrome draws in software only when it is told that
  *  it may; with one it still uses the card. Linux on GitHub does not allow Chrome's sandbox. */
 export const CHROME_ARGS = ["--disable-features=MacAppCodeSignClone", "--enable-unsafe-swiftshader", ...(process.env.CI && process.platform === "linux" ? ["--no-sandbox"] : [])];
-/** Chrome or Chromium: the one CHROME names, or where it is usually installed. */
-export function findChrome(env = process.env) {
+/** The one CHROME names; or chrome-headless-shell, which on a Mac never shows in the Dock, where @puppeteer/browsers keeps it, the
+ *  newest first; or Chrome or Chromium where it is usually installed. */
+export function findChrome(env = process.env, system = process.platform) {
   if (env.CHROME) return env.CHROME;
+  const kept = path.join(env.PUPPETEER_CACHE_DIR || path.join(homedir(), ".cache", "puppeteer"), "chrome-headless-shell"); // <system>-<version>/chrome-headless-shell-<system>/
+  const inside = (dir) => { try { return readdirSync(dir).map((name) => path.join(dir, name)); } catch { return []; } };
+  const version = (dir) => path.basename(dir).replace(/^.*?-/, "");
+  const shell = inside(kept).sort((a, b) => version(b).localeCompare(version(a), "en", { numeric: true }))
+    .flatMap(inside).map((dir) => path.join(dir, system === "win32" ? "chrome-headless-shell.exe" : "chrome-headless-shell")).find((f) => existsSync(f));
+  if (shell) return shell;
   const mac = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-  const places = process.platform === "darwin" ? [mac, path.join(homedir(), mac), "/Applications/Chromium.app/Contents/MacOS/Chromium"]
-    : process.platform === "win32" ? [env.ProgramFiles, env["ProgramFiles(x86)"], env.LOCALAPPDATA].filter(Boolean).map((d) => path.join(d, "Google\\Chrome\\Application\\chrome.exe"))
+  const places = system === "darwin" ? [mac, path.join(homedir(), mac), "/Applications/Chromium.app/Contents/MacOS/Chromium"]
+    : system === "win32" ? [env.ProgramFiles || "C:\\Program Files", env["ProgramFiles(x86)"], env.LOCALAPPDATA].filter(Boolean).map((d) => path.join(d, "Google\\Chrome\\Application\\chrome.exe"))
     : (env.PATH || "").split(path.delimiter).flatMap((d) => ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"].map((n) => path.join(d, n)));
   return places.find((f) => existsSync(f)) || places[0];
 }

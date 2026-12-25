@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -10,6 +10,7 @@ import { pack, wholeStl } from "../mesh.mjs";
 import { area, split, volume } from "../public/compare.js";
 import { bend, crossing, ends, follow, gather, meant, places, put, settle, shift, within } from "../public/twist.js";
 import { unzip } from "../zip.mjs";
+import { findChrome } from "../shot.mjs";
 import { box, sliced } from "./site.mjs";
 
 const HERE = path.join(import.meta.dirname, "..");
@@ -183,4 +184,18 @@ test("parts that run into each other are found, neighbours are not", () => {
   assert.deepEqual(hit({}), []); // the arm and the hand overlap, as a joint does
   assert.deepEqual(hit({ arm: [90] }), [["arm", "leg"], ["hand", "leg"]]);
   assert.deepEqual(hit({ arm: [90], leg: [90] }), []);
+});
+test("chrome-headless-shell is used first, the newest one, unless CHROME says otherwise", async () => {
+  const cache = await mkdtemp(path.join(tmpdir(), "models-viewer-cache-")), name = process.platform === "win32" ? "chrome-headless-shell.exe" : "chrome-headless-shell";
+  const put = async (version, file = name) => { const f = path.join(cache, "chrome-headless-shell", `mac_arm-${version}`, "chrome-headless-shell-mac-arm64", file); await mkdir(path.dirname(f), { recursive: true }); await writeFile(f, ""); return f; };
+  try {
+    // Without any of them it is still a path, for the message that Chrome is missing.
+    for (const system of ["darwin", "linux", "win32"]) assert.match(findChrome({ PUPPETEER_CACHE_DIR: cache }, system), /^(?!.*headless).*chrom/i, system);
+    await put("99.0.1.1");
+    const newest = await put("159.0.10.9");
+    await put("159.0.9.20");
+    await put("160.0.0.0", "half a download");
+    assert.equal(findChrome({ PUPPETEER_CACHE_DIR: cache }), newest);
+    assert.equal(findChrome({ PUPPETEER_CACHE_DIR: cache, CHROME: "/my/chrome" }), "/my/chrome");
+  } finally { await rm(cache, { recursive: true, force: true }); }
 });
