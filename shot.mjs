@@ -97,7 +97,7 @@ export async function takePictures({ model, views = [], cuts = [], at, radius, a
   const stopped = AbortSignal.any([AbortSignal.timeout(180000), ...(signal ? [signal] : [])]);
   const aborted = new Promise((_, no) => stopped.addEventListener("abort", () => no(signal?.aborted ? signal.reason : new Problem("gave up after 3 minutes")), { once: true }));
   const job = async () => {
-    const launched = () => (goOn(), browser = puppeteer.launch({ executablePath: chrome, headless: true, pipe: true, userDataDir: path.join(work, "profile"), handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false }));
+    const launched = () => (goOn(), browser = puppeteer.launch({ executablePath: chrome, headless: true, pipe: true, userDataDir: path.join(work, "profile"), args: process.env.CI && process.platform === "linux" ? ["--no-sandbox"] : [], handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false }));
     let hit, names = {};
     if (isFile) {
       launched().catch(() => {}); // both take a moment, so start them together

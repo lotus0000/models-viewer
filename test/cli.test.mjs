@@ -144,7 +144,7 @@ test("the example has an assembly, sizes to change, an older version and a marke
 });
 test("the page follows the browser's language until another one is chosen", { skip: !existsSync(chrome) && "Chrome is not installed" }, async () => {
   const s = await start(["one"], { own: path.join(dir, "home6") });
-  const browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"] });
+  const browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader", ...(process.env.CI && process.platform === "linux" ? ["--no-sandbox"] : [])] });
   try {
     for (const [language, chosen, title] of [["de-DE", null, "My 3D models"], ["zh-TW", null, "我的 3D 模型"], ["zh-TW", "en", "My 3D models"], ["en-GB", "zh", "我的 3D 模型"]]) {
       const page = await (await browser.createBrowserContext()).newPage();

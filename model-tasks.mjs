@@ -277,7 +277,7 @@ function save({ cmd, id, title, by, type, text, status, project, model: models, 
   const t = writeTask(at, { id: cmd === "log" ? id : undefined, title, by, type, text, status, project, models, hold, ready, next, ask: ask ? json(ask) : undefined, answers: answers && JSON.parse(answers), marks: drawn, when });
   // The names of the page these tasks belong to. Without them nothing is known about its folders.
   const { MODELS_NAMES, MODEL_TASKS_FILE } = process.env, names = MODELS_NAMES || path.join(MODEL_TASKS_FILE ? path.dirname(MODEL_TASKS_FILE) : import.meta.dirname, "names.json");
-  const rules = existsSync(names) ? JSON.parse(readFileSync(names, "utf8")) : [], known = [...rules.map((x) => x.title), "手辦"];
+  const rules = JSON.parse((existsSync(names) && readFileSync(names, "utf8")) || "[]"), known = [...rules.map((x) => x.title), "手辦"];
   if (rules.length && t.project && !known.includes(t.project)) console.error(`warning: project "${t.project}" is not a folder on the page, so this shows only under 看全部. Folders: ${known.join(", ")}`);
   if (!t.next && t.status !== "done") console.error("tip: add --next '<一句白話：現在要主人做什麼>', shown under the title on the page");
   console.log(`saved to task ${t.id}`);

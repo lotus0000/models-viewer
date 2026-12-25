@@ -37,7 +37,7 @@ async function visit(viewport) {
 before(async () => {
   if (skip) return;
   s = await site();
-  browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"] });
+  browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader", ...(process.env.CI && process.platform === "linux" ? ["--no-sandbox"] : [])] });
   page = await visit({ width: 1200, height: 800 });
 });
 after(async () => { await browser?.close(); await s?.close(); });

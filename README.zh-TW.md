@@ -10,7 +10,7 @@ models-viewer 在瀏覽器裡顯示你 3D 列印專案的 STL，程式在你自�
 
 ## 先試試看
 
-需要 Node.js 22 以上和 git，不用寫設定檔：
+需要 Node.js 22.13 以上和 git，不用寫設定檔：
 
 ```sh
 npx github:lotus0000/models-viewer --demo          # 打開範例：一個手機架
@@ -23,14 +23,14 @@ npx github:lotus0000/models-viewer ~/my-models     # 打開一個資料夾裡的
 
 | 想要 | 請安裝 |
 |---|---|
-| 儲存任務和標記 | Python 3.12 以上 |
+| 讓 AI 看到模型 | Chrome 或 Chromium |
 | 調整尺寸、更新組裝圖 | [OpenSCAD](https://openscad.org) |
-| 用指令切片 | [Bambu Studio](https://bambulab.com/download/studio) |
+| 用指令切片（只支援 macOS） | Python 3.12 以上和 [Bambu Studio](https://bambulab.com/download/studio) |
 
 ## 可以做什麼
 
 - **標記**：在模型上點位置或畫圈，存成任務交給 AI。
-- **比較版本**：檔案每次更新都會留下舊版，隨時可以對照差異。
+- **比較版本**：程式執行時看到檔案變了（按「更新」時，或每 5 分鐘）就會留一份，可以對照新舊差異。
 - **看細節**：量尺寸、切剖面，或把組裝圖拆開來看。
 - **調整尺寸**：拉滑桿就用專案的 OpenSCAD 設計重做零件，並下載新的 STL。
 - **準備列印**：看切片檔的時間和用料，記下每次印出來的結果。
@@ -44,21 +44,37 @@ npx github:lotus0000/models-viewer ~/my-models     # 打開一個資料夾裡的
 
 ## 和 AI 一起用
 
-只要 AI 能在你的電腦上執行指令，就能讀任務。先 clone 這個 repo，再告訴 AI 資料夾的位置：
+把 models-viewer 加進你的 AI，加一次就好，後面是放模型的資料夾：
 
 ```sh
-export MODEL_TASKS_FILE="<資料夾>/tasks.jsonl" MODELS_MARKS="<資料夾>/marks" MODELS_PRINTLOG="<資料夾>/printlog"
-python3 model-tasks.py list       # 未完成的任務
-python3 model-tasks.py show 1     # 一個任務和它的標記
-python3 model-tasks.py log 1 --by Claude --type change --status review --text '線槽改成 12 mm'
+claude mcp add models-viewer -- npx -y github:lotus0000/models-viewer mcp ~/my-models   # Claude Code
+codex mcp add models-viewer -- npx -y github:lotus0000/models-viewer mcp ~/my-models    # Codex
 ```
 
-每個標記都有零件名稱、位置（STL 檔自己的座標，單位 mm）、表面方向、該處厚度和一張圖片。AI 改好設計、重新匯出 STL 之後，在頁面按「更新」，就能看新版並和舊版比較。
+Cursor 和其他用 `mcpServers` 設定檔的程式（例如 `~/.cursor/mcp.json`）：
+
+```json
+{ "mcpServers": { "models-viewer": { "command": "npx", "args": ["-y", "github:lotus0000/models-viewer", "mcp", "/放模型的資料夾"] } } }
+```
+
+接著就能問，例如：「我在手機架上標了什麼？線槽現在夠寬嗎？」想先用範例試試，把資料夾換成 `--demo`。
+
+AI 可以：
+
+- 列出模型，讀你的任務，拿到你標記的確切位置和圖片；
+- 從各個方向看模型、切開看裡面、放大看一個位置，並和上一版比較；
+- 新增任務，改好設計、重新匯出 STL 之後回報進度。
+
+![AI 拿到的圖：同一比例的六個方向，加上一個斜角](docs/shot.png)
+
+AI 會給你頁面的連結。AI 的程式開著，頁面就開著；你也可以自己執行 `models-viewer`。AI 不會透過 models-viewer 更動模型檔，改設計用的是它自己的工具。
+
+不用 MCP 的話，`model-tasks` 指令也能讀寫同一份任務，說明見[詳細文件](docs/reference.zh-TW.md#給-ai-用mcp)。
 
 ## 限制
 
-- **程式沒有登入功能。** 它只聽 `127.0.0.1`。要從外面連線，請放在會驗證登入的反向代理後面，不要直接對外開放。
-- 在 macOS 和 Linux 上測過。Windows 還沒有人測過，而且目前不能儲存任務和標記。
+- **程式沒有登入功能。** 它只監聽 `127.0.0.1`。要從外面連線，請放在會驗證登入的反向代理後面，不要直接對外開放。
+- 在 macOS 和 Linux 上測過。Windows 還沒有人測過。
 - 只顯示 STL。調整尺寸和組裝圖只支援 OpenSCAD 設計，每個專案要寫一小份設定。
 - 動手改模型的是 AI，頁面本身不會寫入你的模型檔。
 

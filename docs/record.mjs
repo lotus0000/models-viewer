@@ -1,11 +1,12 @@
 // Makes the pictures in the README from the example project: node docs/record.mjs
 // Needs Chrome, OpenSCAD and ffmpeg. Captions and the pointer are drawn here, not by the page.
-// Everything on the pictures is real: the marks are made on the page, the text is what model-tasks.mjs prints,
+// Everything on the pictures is real: the marks are made on the page, the text is what the MCP server answers,
 // and the slot is widened in the design file, the way an agent does it.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import puppeteer from "puppeteer-core";
 
 const HERE = import.meta.dirname, REPO = path.join(HERE, ".."), OUT = path.join(HERE, "images");
@@ -15,6 +16,16 @@ const WIDTH = 900, HEIGHT = 600, BAR = 54, SAYS = "The cable slot is too narrow 
 const home = await mkdtemp(path.join(tmpdir(), "models-viewer-record-")), frames = [];
 await mkdir(OUT, { recursive: true });
 
+// Asks `models-viewer mcp` the way an agent's program does.
+async function readTask(home) {
+  const agent = spawn(process.execPath, [path.join(REPO, "cli.mjs"), "mcp", "--demo"], { env: { ...process.env, HOME: home, XDG_DATA_HOME: path.join(home, "data") }, stdio: ["pipe", "pipe", "inherit"] });
+  const send = (x) => agent.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...x }) + "\n");
+  try {
+    send({ id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "record", version: "1" } } });
+    send({ id: 2, method: "tools/call", params: { name: "read_task", arguments: { task: 1 } } });
+    for await (const line of createInterface({ input: agent.stdout })) { const m = JSON.parse(line); if (m.id === 2) return m.result.content; }
+  } finally { agent.stdin.end(); }
+}
 const server = spawn(process.execPath, [path.join(REPO, "cli.mjs"), "--demo", "--no-open"], { env: { ...process.env, HOME: home, XDG_DATA_HOME: path.join(home, "data") } });
 let browser;
 try {
@@ -106,20 +117,37 @@ try {
   await frame(page, 0.9);
   await page.close();
 
-  // 2. What the agent reads. Only the line with the place is shown; the rest of the output is in Chinese.
-  const said = execFileSync(process.execPath, [path.join(REPO, "model-tasks.mjs"), "show", "1"], { encoding: "utf8", env: { ...process.env, MODEL_TASKS_FILE: path.join(data, "tasks.jsonl"), MODELS_MARKS: path.join(data, "marks"), MODELS_PRINTLOG: path.join(data, "printlog") } });
+  // 2. What the agent reads: the real answer of the MCP server. Lines that repeat something are left out.
+  const answer = await readTask(home);
+  const said = answer.find((c) => c.type === "text").text, picture = answer.find((c) => c.type === "image");
   console.log(said);
-  const place = said.split("\n").find((l) => /^\s+1\. back /.test(l)).trim();
-  const shot = (await readdir(path.join(data, "marks"))).find((f) => f.endsWith(".jpg"));
+  const lines = said.split("\n").filter((l) => /^#1 |^Marked on|^1\. /.test(l));
   page = await visit("");
-  await page.setContent(`<body style="margin:0;height:100dvh;box-sizing:border-box;padding:26px 30px;background:#14171b;color:#e8ecf0;font:18px/1.6 ui-monospace,Menlo,monospace"><div><span style="color:#8fd0a4">agent $</span> model-tasks.mjs show 1</div><div id="said" style="visibility:hidden"><div style="color:#7c8792">…</div><div id="place" style="color:#ffd479;overflow-wrap:anywhere"></div><div style="color:#7c8792">…</div><img style="display:block;margin-top:14px;height:335px;border-radius:8px" src="data:image/jpeg;base64,${(await readFile(path.join(data, "marks", shot))).toString("base64")}"></div></body>`);
-  await page.$eval("#place", (e, words) => { e.textContent = words; }, place);
+  await page.setContent(`<body style="margin:0;height:100dvh;box-sizing:border-box;padding:26px 30px;background:#14171b;color:#e8ecf0;font:18px/1.6 ui-monospace,Menlo,monospace"><div><span style="color:#8fd0a4">agent</span> read_task { "task": 1 }</div><div id="said" style="visibility:hidden"><div id="place" style="margin-top:6px;font-size:16px;overflow-wrap:anywhere"></div><img style="display:block;margin-top:14px;height:335px;border-radius:8px" src="data:${picture.mimeType};base64,${picture.data}"></div></body>`);
+  await page.$eval("#place", (e, all) => e.append(...all.map((l) => Object.assign(document.createElement("div"), { textContent: l, style: l.startsWith("1. ") ? "color:#ffd479" : "" }))), lines);
   await dress(page);
   await caption(page, 2, "Your AI agent gets the exact place, in mm, and a picture");
   await frame(page, 0.6);
   await page.$eval("#said", (e) => { e.style.visibility = "visible"; });
   await frame(page, 2.9);
   await page.close();
+
+  // Still pictures.
+  const still = async (name, prepare, side, width) => { // the square to the right of the list
+    const p = await visit("/#asm-phone-stand", width, side), clip = { x: 300, y: 0, width: side, height: side };
+    await prepare(p);
+    await settle(p);
+    await settle(p);
+    const png = path.join(home, name);
+    await p.screenshot({ path: png, clip });
+    execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", png, "-vf", "split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=none", "-map_metadata", "-1", path.join(OUT, name)]);
+    await p.close();
+  };
+  await still("sizes.png", async (p) => { // before the design is changed below
+    await choose(p, "Back");
+    await p.evaluate(() => { document.querySelector("#info > details").open = true; document.querySelector(".tune").open = true; const r = document.querySelector(".tune input"); r.value = 12; r.dispatchEvent(new Event("input")); r.dispatchEvent(new Event("change")); });
+    await p.waitForFunction(() => /Download adjusted/.test(document.querySelector("#info").textContent));
+  }, 880, 1180);
 
   // 3. The design is changed and exported again, then compared with the version before.
   const design = path.join(project, "phone-stand.scad");
@@ -142,26 +170,8 @@ try {
   }
   await page.close();
 
-  // Still pictures.
-  const still = async (name, prepare, side, width) => { // the square to the right of the list
-    const p = await visit("/#asm-phone-stand", width, side), clip = { x: 300, y: 0, width: side, height: side };
-    await prepare(p);
-    await settle(p);
-    await settle(p);
-    const png = path.join(home, name);
-    await p.screenshot({ path: png, clip });
-    execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", png, "-vf", "split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=none", "-map_metadata", "-1", path.join(OUT, name)]);
-    await p.close();
-  };
   await still("assembly.png", async (p) => { await fold(p); await p.click("#apart"); }, 600);
   await still("section.png", async (p) => { await fold(p); await p.click("#section"); await p.click("#cut [data-axis='0']"); }, 600);
-  await still("sizes.png", async (p) => {
-    await choose(p, "Back");
-    await p.evaluate(() => { document.querySelector("#info > details").open = true; document.querySelector(".tune").open = true; const r = document.querySelector(".tune input"); r.value = 18; r.dispatchEvent(new Event("input")); r.dispatchEvent(new Event("change")); });
-    await p.waitForFunction(() => /Download adjusted/.test(document.querySelector("#info").textContent));
-    await p.evaluate(() => document.querySelector(".tune").scrollIntoView());
-  }, 800, 1100);
-
   // Frames keep their own time, so still moments cost nothing and nothing flickers.
   const list = path.join(home, "frames.txt");
   await writeFile(list, frames.map(([f, s]) => `file '${f}'\nduration ${s}`).join("\n") + `\nfile '${frames.at(-1)[0]}'\n`);

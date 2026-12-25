@@ -33,10 +33,18 @@ repo 裡的 `names.json`、`tune.json`、`layouts/` 是作者自己專案的設�
 - 這些資料夾的頁面已經打開時會直接用它；沒有的話，AI 的程式執行多久，頁面就開多久。每個資料夾固定用自己的埠號，連結不會變。
 - 拍圖需要 Chrome 或 Chromium，找不到時用 `CHROME` 指定。沒有也能用其他功能。
 - 支援 MCP 2026-07-28，以及 2024-11-05 之後的版本。
+- 不用 MCP 時，clone 這個 repo 後用指令。`<資料位置>` 是啟動時印出的位置：
+
+```sh
+export MODEL_TASKS_FILE="<資料位置>/tasks.jsonl" MODELS_MARKS="<資料位置>/marks" MODELS_PRINTLOG="<資料位置>/printlog"
+node model-tasks.mjs list       # 未完成的任務
+node model-tasks.mjs show 1     # 一個任務和它的標記
+node model-tasks.mjs log 1 --by Claude --type change --status review --text '線槽改成 12 mm'
+```
 
 ## 用設定檔安裝
 
-適合長期執行、用自己的設定。需要 Node.js 22.13 以上。組裝圖和調整尺寸需要 OpenSCAD，切片需要 Bambu Studio。
+適合長期執行、用自己的設定。需要 Node.js 22.13 以上。組裝圖和調整尺寸需要 OpenSCAD。用 `slice.py` 切片需要 Bambu Studio 和 Python 3.12 以上，只支援 macOS。
 
 ```sh
 npm install
@@ -45,6 +53,8 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 ```
 
 `config.json` 有你的本機路徑和網域，已列在 `.gitignore`，不要提交。`tasks.jsonl`、`versions/`、`printlog/`、`marks/` 也一樣。
+
+這樣啟動時，頁面一開始是繁體中文，可以用搜尋旁的設定按鈕改成英文。
 
 ## 寫入與下載
 
@@ -111,7 +121,7 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 
 ## 更新程式
 
-改 `server.mjs`、`mesh.mjs`、`layouts.mjs` 或 `tune.mjs` 後要重新啟動；改 `public/` 或 `layouts/` 不用。`package.json` 的 `start` 帶有省記憶體的參數，用 launchd 等背景服務執行時請用同一組。
+改 `server.mjs`、`mesh.mjs`、`layouts.mjs`、`tune.mjs` 或 `zip.mjs` 後要重新啟動；改 `public/` 或 `layouts/` 不用。`package.json` 的 `start` 帶有省記憶體的參數，用 launchd 等背景服務執行時請用同一組。
 
 ## Lumina 疊色
 

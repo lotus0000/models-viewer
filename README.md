@@ -10,7 +10,7 @@ models-viewer shows the STL files of your 3D printing projects in the browser. I
 
 ## Try it
 
-You need Node.js 22 or later and git, and no config file:
+You need Node.js 22.13 or later and git, and no config file:
 
 ```sh
 npx github:lotus0000/models-viewer --demo          # an example project: a phone stand
@@ -23,14 +23,14 @@ You can view models without any other program. Some features need one:
 
 | To | Install |
 |---|---|
-| save tasks and marks | Python 3.12 or later |
+| let an AI agent see the models | Chrome or Chromium |
 | adjust sizes and update assemblies | [OpenSCAD](https://openscad.org) |
-| slice from the command line | [Bambu Studio](https://bambulab.com/download/studio) |
+| slice from the command line (macOS only) | Python 3.12 or later and [Bambu Studio](https://bambulab.com/download/studio) |
 
 ## What you can do with it
 
 - **Mark** points or draw circles on a model, and save them as a task for your AI agent.
-- **Compare** a model with its earlier versions. They are kept each time a file changes.
+- **Compare** a model with its earlier versions. A copy is kept when the running program sees a changed file: on Refresh, or every 5 minutes.
 - **Look inside**: measure, cut a section, or take an assembly apart.
 - **Adjust sizes** with sliders, from the project's own OpenSCAD design, and download the new STL.
 - **Get ready to print**: see time and filament of sliced files, and write down how each print came out.
@@ -44,23 +44,37 @@ You can view models without any other program. Some features need one:
 
 ## Working with AI agents
 
-Any agent that can run a command on your computer can read the tasks. Clone this repo, and tell your agent where the data folder is:
+Add models-viewer to your agent once, with the folder your models are in:
 
 ```sh
-export MODEL_TASKS_FILE="<data folder>/tasks.jsonl" MODELS_MARKS="<data folder>/marks" MODELS_PRINTLOG="<data folder>/printlog"
-python3 model-tasks.py list       # open tasks
-python3 model-tasks.py show 1     # one task, with its marks
-python3 model-tasks.py log 1 --by Claude --type change --status review --text 'Slot is now 12 mm wide'
+claude mcp add models-viewer -- npx -y github:lotus0000/models-viewer mcp ~/my-models   # Claude Code
+codex mcp add models-viewer -- npx -y github:lotus0000/models-viewer mcp ~/my-models    # Codex
 ```
 
-For each mark the agent gets the part, the position in the STL file's own coordinates (mm), the direction of the surface, the thickness there, and a picture. It then changes your design and exports the STL again. Press Refresh on the page to see the new version and compare it.
+Cursor and other programs with an `mcpServers` file, such as `~/.cursor/mcp.json`:
 
-The words around the numbers are in Chinese for now.
+```json
+{ "mcpServers": { "models-viewer": { "command": "npx", "args": ["-y", "github:lotus0000/models-viewer", "mcp", "/path/to/my-models"] } } }
+```
+
+Then ask, for example: "What did I mark on the phone stand, and is the slot wide enough now?" To try it with the example project, put `--demo` in place of the folder.
+
+The agent can now
+
+- list your models, and read your tasks with the exact places you marked and a picture;
+- look at a model from every side, cut it open, look closely at one spot, and compare it with the version before;
+- add tasks, and report on them when it has changed the design and exported the STL again.
+
+![The picture an agent gets: the phone stand from six sides to one scale, and a diagonal view](docs/shot.png)
+
+It gives you links to the page. The page stays open as long as the agent's program runs, or as long as you run `models-viewer` yourself. The agent never changes a model file through models-viewer; it uses its own tools for that.
+
+Without MCP, the `model-tasks` command reads and writes the same tasks. What it prints is in Chinese. See the [reference](docs/reference.md#for-ai-agents-mcp).
 
 ## Limits
 
 - **There is no login.** The program only listens on `127.0.0.1`. To reach it from elsewhere, put it behind a reverse proxy that checks logins. Never expose it directly.
-- Tested on macOS and Linux. Nobody has tested it on Windows yet, and tasks and marks cannot be saved there.
+- Tested on macOS and Linux. Nobody has tested it on Windows yet.
 - It shows STL files. Adjusting sizes and assemblies work only with OpenSCAD designs, and need a short settings file for each project.
 - The agent does the changing. The page itself never writes to your models.
 
