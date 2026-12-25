@@ -112,7 +112,7 @@ test("no STL files, no such folder and wrong options are explained", async () =>
 });
 test("without Python and OpenSCAD the page works and says what is missing", async () => {
   const s = await start(["--demo"], { own: path.join(dir, "home4") }), { models: list, layouts, absent } = await models(s);
-  assert.match(s.out, /Python[^]*OpenSCAD[^]*Bambu Studio/);
+  assert.match(s.out, /(?:Python|on Windows)[^]*OpenSCAD[^]*Bambu Studio/);
   assert.deepEqual(Object.keys(absent), ["python", "openscad", "slicer"]);
   assert.equal(layouts[0].parts.back.length, 1); // the places that came with the example
   assert.match(layouts[0].problem, /OpenSCAD/);
@@ -155,7 +155,7 @@ test("the page follows the browser's language until another one is chosen", { sk
       await page.waitForFunction(() => document.querySelector("#list button"), { timeout: 8000 });
       if (!chosen && language === "de-DE") {
         await page.click("#taskbtn");
-        await page.waitForFunction(() => /install Python/.test(document.querySelector("#taskpanel").textContent), { timeout: 8000 });
+        await page.waitForFunction(() => /install Python|on Windows/.test(document.querySelector("#taskpanel").textContent), { timeout: 8000 });
       }
     }
   } finally { await browser.close(); }

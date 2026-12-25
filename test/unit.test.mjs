@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { buildSync } from "esbuild";
 import { readLayout } from "../layouts.mjs";
 import { pack, wholeStl } from "../mesh.mjs";
 import { area, split, volume } from "../public/compare.js";
@@ -59,8 +59,8 @@ test("a zip that claims impossible sizes is refused before any memory is taken",
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 test("public/three.js is up to date with three-entry.js", () => {
-  const out = execFileSync(path.join(HERE, "node_modules/.bin/esbuild"), ["three-entry.js", "--bundle", "--format=esm", "--minify", "--legal-comments=inline", "--log-level=error"], { cwd: HERE, maxBuffer: 3e7 });
-  assert.ok(out.equals(readFileSync(path.join(HERE, "public/three.js"))), "run: npm run bundle");
+  const { outputFiles: [out] } = buildSync({ absWorkingDir: HERE, entryPoints: ["three-entry.js"], bundle: true, format: "esm", minify: true, legalComments: "inline", write: false });
+  assert.ok(Buffer.from(out.contents).equals(readFileSync(path.join(HERE, "public/three.js"))), "run: npm run bundle");
 });
 
 // On the owner's computer the real designs are checked too: a renamed part shows up here.

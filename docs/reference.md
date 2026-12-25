@@ -1,32 +1,31 @@
-# models-viewer
+# models-viewer: reference
 
-[繁體中文](README.md) | **English**
-
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) ![Node.js 22+](https://img.shields.io/badge/node-%E2%89%A522-339933.svg)
-
-A self-hosted web viewer for 3D printing models. Browse the STL files in your own projects from a browser, with a task list shared between you and your AI agents.
-
-- View models: rotate, measure, cut sections, see assemblies, compare versions. Figures with joints can be moved by hand.
-- Mark points or draw lines on a model and save them as a task, so AI agents know what to change.
-- Get ready to print: see slicing info, download files, adjust dimensions on the page, record print results.
-- Use it in Traditional Chinese or English, with sizes in mm, cm or m.
-- Model files are read-only. The page never changes your projects.
-
-This is a personal tool, developed and run on macOS. The page starts in Traditional Chinese; the settings button beside the search box changes it to English. The repo holds only the program: no models, print files or task data. `names.json`, `tune.json` and `layouts/` are set up for the author's own projects. Use them as examples and replace them with yours.
-
-> **Note: the program has no login.** It only listens on `127.0.0.1`. To reach it from elsewhere, put it behind a reverse proxy that checks logins (such as Cloudflare Access). Do not expose it directly.
+[繁體中文](reference.zh-TW.md) | **English** | [Back to the README](../README.md)
 
 ## Files
 
+- `cli.mjs`: the one command (`npx`). It finds the installed programs, makes a config file and starts the server.
 - `server.mjs`: the Node server, local only. It scans the folders listed in `config.json`.
 - `public/`: the page. Rotation, sizes, colours, collapsible folders, task panel, print info and downloads.
+- `examples/`: the example project that `--demo` opens, with its own settings.
+- `docs/record.mjs`: makes the pictures in the README again.
 - `names.json`: display names and folders for file names, English names (`en`), plus `test` (test prints) or `old` (old versions).
 - `slice.py`: slices with Bambu Studio's official profiles; see `--help`. The default printer is the P3C; change it with `--printer`. If the app is not in `/Applications`, set `bambuStudio` in `config.json`.
 - `model-tasks.py`: the command AI agents use to write tasks; see `--help`. Data goes in `tasks.jsonl`, which is not in git.
 
-## Install
+`names.json`, `tune.json` and `layouts/` in the repo are set up for the author's own projects. Use them as examples and replace them with yours. They are not used when you start with `npx`.
 
-You need Node.js 22 or later and Python 3.14 (latest patch release). Assemblies and dimension changes need OpenSCAD. Slicing needs Bambu Studio.
+## Started with npx
+
+- The data folder is printed at the start: `~/Library/Application Support/models-viewer/` on macOS, `~/.local/share/models-viewer/` on Linux, `%LOCALAPPDATA%\models-viewer\` on Windows. Each set of model folders has its own place in it, and `--demo` has `demo`.
+- It holds `tasks.jsonl`, `marks/`, `versions/` and `printlog/`, and also `names.json`, `tune.json` and `layouts/`, which start empty. Fill them in as described below.
+- `config.json` in it is written again at every start.
+- The page follows the browser's language. Copies of earlier versions are made after the list is shown, so big folders open sooner.
+- Starting it again for the same folders opens the page that is already running.
+
+## Install with a config file
+
+For a page that keeps running, with your own settings. You need Node.js 22 or later and Python 3.12 or later. The Python that is used unless `config.json` says otherwise is Homebrew's 3.14. Assemblies and dimension changes need OpenSCAD. Slicing needs Bambu Studio.
 
 ```sh
 npm install
@@ -42,10 +41,10 @@ npm start                            # port 8795 by default; change it with MODE
 - Writes are accepted only as JSON requests with this site's `Origin`. This does not replace a login.
 - Print info is read from `<STL name>_*.gcode.3mf` in the same project. If a sliced file is older than its STL, the page reminds you to slice again. A model can have several sliced files (for example 1 copy and 16 copies).
 - The server first turns models into small files (`mesh.mjs`, about a third of the original transfer size). They are named by content, stored in `versions/mesh/`, and kept by the browser for good. The addresses of `three.js` and `app.js` carry a content code, so they are fetched again only after a change. Text is sent with brotli or gzip, and not resent if unchanged.
-- `public/three.js` is a bundled three.js with only the parts the page uses. To use another three feature, add it to `three-entry.js` and run `npm run build`.
+- `public/three.js` is a bundled three.js with only the parts the page uses. To use another three feature, add it to `three-entry.js` and run `npm run bundle`.
 - The server reads part positions for assemblies straight from the project's OpenSCAD designs; see "Assembly sync" below. If a part is renamed or deleted, the page lists what is missing.
 - The browser draws each thumbnail once and stores it locally. It is redrawn only when the model file changes.
-- `python` in `config.json` sets the Python (3.14, default `/opt/homebrew/bin/python3.14`) that runs `model-tasks.py`.
+- `python` in `config.json` sets the Python (3.12 or later, default `/opt/homebrew/bin/python3.14`) that runs `model-tasks.py`.
 
 ## Assembly sync
 
@@ -81,6 +80,8 @@ npm start                            # port 8795 by default; change it with MODE
 - Once you settle on a number, you still need to write it into the design, then export and slice again. `MODELS_TUNE` changes the file's location, for tests.
 
 ## Tests
+
+Install the development packages first with `npm install`. The tests use Python, OpenSCAD and Chrome. `MODELS_PYTHON`, `MODELS_OPENSCAD` and `CHROME` say where they are.
 
 `npm test` starts a fake site in a temporary folder. It checks the server, model conversion and assembly sync, and operates the page in a hidden Chrome (including the phone layout). It does not touch real data. Run `git config core.hooksPath .githooks` once to run the tests before every push.
 
@@ -134,7 +135,3 @@ Restart after changing `server.mjs`, `mesh.mjs`, `layouts.mjs` or `tune.mjs`. Ch
 - Sections: the cut is filled by drawing the inner side of the shell, so models must be watertight.
 - Versions: the server checks the STL files every 5 minutes and whenever the list loads. If the content changed, it saves a compressed copy in `versions/` (not in git). Versions marked 「從 git 重做」 (rebuilt from git) were exported again from an old commit and are not the original files. `MODELS_VERSIONS` changes the location, for tests.
 - `public/compare.js` splits the surfaces into small pieces and compares them one by one. Differences within 0.02 mm count as the same.
-
-## License
-
-The program is licensed under [MIT](LICENSE). `public/three.js` contains [three.js](https://github.com/mrdoob/three.js), also under MIT, copyright of the three.js authors.

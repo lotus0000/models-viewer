@@ -1,0 +1,45 @@
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            chrome: /usr/bin/google-chrome
+            openscad: /usr/bin/openscad
+          - os: macos-latest
+            chrome: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+            openscad: /opt/homebrew/bin/openscad
+          - os: windows-latest
+            chrome: C:\Program Files\Google\Chrome\Application\chrome.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      CHROME: ${{ matrix.chrome }}
+      MODELS_OPENSCAD: ${{ matrix.openscad }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: npm ci
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y openscad
+      - if: runner.os == 'macOS'
+        run: brew install --cask openscad@snapshot && sudo xattr -dr com.apple.quarantine /Applications/OpenSCAD*.app
+      - if: runner.os != 'Windows'
+        run: npm test
+      # The other tests save tasks with model-tasks.py, whose file lock does not exist on Windows.
+      - if: runner.os == 'Windows'
+        run: node --test test/unit.test.mjs test/cli.test.mjs

@@ -81,7 +81,7 @@ if (first && await fetch(`${first.url}/api/running`, { signal: AbortSignal.timeo
 async function start() {
   await mkdir(data, { recursive: true });
   if (options.demo && !existsSync(folders[0])) await makeDemo();
-  // Names, assemblies and sizes to change start empty; see "Files" in the README for what they can hold.
+  // Names, assemblies and sizes to change start empty; docs/reference.md says what they can hold.
   await mkdir(path.join(data, "layouts"), { recursive: true });
   for (const f of ["names.json", "tune.json", "layouts/layouts.json"]) await writeFile(path.join(data, f), "[]\n", { flag: "wx" }).catch((e) => { if (e.code !== "EEXIST") throw e; });
   await cp(path.join(HERE, "layouts", "marker.scad"), path.join(data, "layouts", "marker.scad"));

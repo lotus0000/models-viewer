@@ -1,32 +1,31 @@
-# models-viewer
+# models-viewer 參考手冊
 
-**繁體中文** | [English](README.en.md)
-
-[![授權：MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) ![Node.js 22 以上](https://img.shields.io/badge/node-%E2%89%A522-339933.svg)
-
-自架的 3D 列印模型檢視網頁：在瀏覽器看自己專案裡的 STL，並附一份人與 AI 共用的任務清單。
-
-- 看模型：旋轉、量尺寸、剖面、組裝圖、版本比較；關節會動的手辦可以直接扭動。
-- 在模型上點位置或畫線，存成任務，AI 就知道要改哪裡。
-- 準備列印：顯示切片資訊、下載檔案、線上調整尺寸、記錄列印結果。
-- 介面有繁體中文和英文，尺寸可用 mm、cm 或 m。
-- 模型檔案一律唯讀，網頁不會改到專案。
-
-這是為個人使用寫的工具，在 macOS 上開發和執行。repo 只有程式，不含模型、列印檔和任務資料。`names.json`、`tune.json`、`layouts/` 是作者自己專案的設定，可當範例，請換成你的。
-
-> **注意：程式沒有登入功能。** 它只聽 `127.0.0.1`。要從外面連線，請放在有登入驗證的反向代理後面（例如 Cloudflare Access），不要直接對外開放。
+**繁體中文** | [English](reference.md) | [回到 README](../README.zh-TW.md)
 
 ## 檔案
 
+- `cli.mjs`：一行指令（`npx`）的入口。找出裝了哪些程式、產生設定檔，再啟動伺服器。
 - `server.mjs`：只聽本機的 Node 伺服器，掃描 `config.json` 裡的資料夾。
 - `public/`：網頁。旋轉、尺寸、顏色、可收合資料夾、任務面板、列印資訊與下載。
+- `examples/`：`--demo` 打開的範例專案，有自己的設定。
+- `docs/record.mjs`：重新產生 README 的圖片。
 - `names.json`：檔名對應的中文名稱、資料夾、英文名稱（`en`），以及 `test`（試印件）或 `old`（舊版）。
 - `slice.py`：用 Bambu Studio 的官方設定切片，用法看 `--help`。預設印表機是 P3C，可用 `--printer` 更改。App 不在 `/Applications` 時，用 `config.json` 的 `bambuStudio` 指定。
 - `model-tasks.py`：AI 寫入任務用的指令，用法看 `--help`。資料在 `tasks.jsonl`，不進 git。
 
-## 安裝
+repo 裡的 `names.json`、`tune.json`、`layouts/` 是作者自己專案的設定，可當範例，請換成你的。用 `npx` 啟動時不會用到它們。
 
-需要 Node.js 22 以上和 Python 3.14（用最新修正版）。組裝圖和調整尺寸需要 OpenSCAD，切片需要 Bambu Studio。
+## 用 npx 啟動時
+
+- 啟動時會印出資料的位置：macOS 在 `~/Library/Application Support/models-viewer/`，Linux 在 `~/.local/share/models-viewer/`，Windows 在 `%LOCALAPPDATA%\models-viewer\`。每一組模型資料夾各自分開，`--demo` 用 `demo`。
+- 裡面有 `tasks.jsonl`、`marks/`、`versions/`、`printlog/`，還有一開始是空的 `names.json`、`tune.json`、`layouts/`，可以照下面的說明填。
+- 裡面的 `config.json` 每次啟動都會重寫。
+- 頁面跟著瀏覽器的語言。舊版的備份在清單顯示之後才做，所以大資料夾打開得比較快。
+- 同一組資料夾再啟動一次，會打開已經在執行的頁面。
+
+## 用設定檔安裝
+
+適合長期執行、用自己的設定。需要 Node.js 22 以上和 Python 3.12 以上；`config.json` 沒指定時，用 Homebrew 的 3.14。組裝圖和調整尺寸需要 OpenSCAD，切片需要 Bambu Studio。
 
 ```sh
 npm install
@@ -42,10 +41,10 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 - 寫入只接受本站 `Origin` 的 JSON 請求。這不能代替登入驗證。
 - 列印資訊讀自同專案的 `<STL 檔名>_*.gcode.3mf`；切片檔比 STL 舊時會提醒重新切片。同一個模型可以有多個切片檔（例如 1 件和 16 件）。
 - 模型在伺服器先轉成小檔（`mesh.mjs`，約為原本傳輸量的三分之一），以內容命名存在 `versions/mesh/`，瀏覽器永久保留。`three.js`、`app.js` 的網址帶內容碼，改了才會重抓。文字以 brotli 或 gzip 傳送，沒變就不重傳。
-- `public/three.js` 是打包好的 three.js，只含頁面用到的部分。要多用一個 three 功能時，加到 `three-entry.js` 再執行 `npm run build`。
+- `public/three.js` 是打包好的 three.js，只含頁面用到的部分。要多用一個 three 功能時，加到 `three-entry.js` 再執行 `npm run bundle`。
 - 組裝圖的零件位置由伺服器直接讀專案的 OpenSCAD 設計檔，見下面「組裝圖同步」。零件改名或刪除時，頁面會列出缺少的零件。
 - 縮圖由瀏覽器畫一次後存在本機，模型檔更新才重畫。
-- `config.json` 的 `python` 可指定執行 `model-tasks.py` 的 Python（3.14，預設 `/opt/homebrew/bin/python3.14`）。
+- `config.json` 的 `python` 可指定執行 `model-tasks.py` 的 Python（3.12 以上，預設 `/opt/homebrew/bin/python3.14`）。
 
 ## 組裝圖同步
 
@@ -81,6 +80,8 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 - 確定的數字仍要寫回設計檔再重新匯出和切片。`MODELS_TUNE` 可改位置，測試時用。
 
 ## 測試
+
+先用 `npm install` 裝開發用的套件。測試會用到 Python、OpenSCAD 和 Chrome，位置可用 `MODELS_PYTHON`、`MODELS_OPENSCAD`、`CHROME` 指定。
 
 `npm test` 會在暫存資料夾開一份假的網站，檢查伺服器、模型轉檔、組裝同步，並用隱藏的 Chrome 操作網頁（含手機版面），不會動到正式資料。執行一次 `git config core.hooksPath .githooks` 後，每次 push 前會自動測試。
 
@@ -134,7 +135,3 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 - 剖面：切面靠畫出外殼的內側面來填滿，所以模型必須水密。
 - 版本：伺服器每 5 分鐘和每次讀清單時檢查 STL，內容變了就壓縮存進 `versions/`（不進 git）。標示「從 git 重做」的是用舊提交重新匯出的，不是當時的原檔。`MODELS_VERSIONS` 可改位置，測試時用。
 - `public/compare.js` 把表面切小後逐塊比對，誤差 0.02 mm 內算相同。
-
-## 授權
-
-程式以 [MIT](LICENSE) 授權。`public/three.js` 內含 [three.js](https://github.com/mrdoob/three.js)，同為 MIT 授權，版權屬於 three.js 作者。
