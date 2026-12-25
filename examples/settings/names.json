@@ -1,0 +1,4 @@
+[
+  { "project": "phone-stand", "path": "", "title": "手機架", "en": { "手機架": "Phone stand", "背板": "Back", "底座": "Base", "托架低 4 mm": "shelf 4 mm lower" }, "items": [
+    ["back", "背板"], ["base", "底座"] ] }
+]

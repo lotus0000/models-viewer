@@ -42,7 +42,7 @@ test("comparing versions finds only what changed", () => {
 });
 test("public/three.js is up to date with three-entry.js", () => {
   const out = execFileSync(path.join(HERE, "node_modules/.bin/esbuild"), ["three-entry.js", "--bundle", "--format=esm", "--minify", "--legal-comments=inline", "--log-level=error"], { cwd: HERE, maxBuffer: 3e7 });
-  assert.ok(out.equals(readFileSync(path.join(HERE, "public/three.js"))), "run: npm run build");
+  assert.ok(out.equals(readFileSync(path.join(HERE, "public/three.js"))), "run: npm run bundle");
 });
 
 // On the owner's computer the real designs are checked too: a renamed part shows up here.

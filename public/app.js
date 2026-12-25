@@ -7,6 +7,7 @@ const $ = (s) => document.querySelector(s);
 translate(document.body);
 const main = $("main"), info = $("#info"), list = $("#list"), q = $("#q");
 let models = [], current = null, shown = null, radius = 100, token = 0, openModel = null, picked = null;
+let absent = {}; // what is not installed, in words, when started with one command
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.localClippingEnabled = true;
@@ -177,7 +178,7 @@ const time = (s) => { const min = Math.round(s.seconds / 60), h = Math.floor(min
 function printInfo(m) {
   const line = (textContent, warn) => el("small", { textContent, className: warn ? "warn" : "" });
   const [s] = m.slices, many = m.slices.length > 1;
-  if (!s) return [line(t("還沒有切片檔，無法估計列印時間"))];
+  if (!s) return [line([t("還沒有切片檔，無法估計列印時間"), said(absent.slicer)].filter(Boolean).join(t("。")))];
   return [el("div", { className: "facts" },
     ...m.slices.map((x) => line(`${x.copies > 1 || many ? t("{n} 件：", { n: x.copies }) : ""}${t("列印約 {time}", { time: time(x) })} · ${x.grams < 10 ? x.grams.toFixed(1) : x.grams.toFixed(0)} g ${x.filament}`)),
     line(`${t("{n} 層壁", { n: s.walls })} · ${t("{n} 層底", { n: s.bottoms })} · ${t("層高 {n} mm", { n: s.layer })} · ${s.support ? t("要支撐") : t("免支撐")} · ${s.printer} · ${s.plate}`),
@@ -1164,7 +1165,7 @@ function renderTasks() {
   const head = el("div", { id: "taskhead" }, el("strong", { textContent: where }));
   if (scope && !showAll) head.append(el("button", { textContent: adding ? t("取消") : t("新增"), onclick: () => { adding = !adding; renderTasks(); if (adding) taskPanel.querySelector("form input")?.focus(); } }));
   if (scope) head.append(el("button", { textContent: showAll ? t("只看選取的") : t("看全部"), onclick: () => { showAll = !showAll; renderTasks(); } }));
-  taskPanel.replaceChildren(head, ...(adding && scope && !showAll ? [addForm()] : []), ...(open.length ? open : [el("p", { textContent: t("沒有未完成的任務") })]),
+  taskPanel.replaceChildren(head, ...(absent.python ? [el("p", { className: "warn", textContent: said(absent.python) })] : []), ...(adding && scope && !showAll ? [addForm()] : []), ...(open.length ? open : [el("p", { textContent: t("沒有未完成的任務") })]),
     ...(done.length ? [fold("done", t("已完成"), done.length, done)] : []));
 }
 async function loadTasks(force) {
@@ -1321,6 +1322,7 @@ function setMarking(on) {
   stroke = null;
   if (on) {
     if (picked) choose(null);
+    marker.querySelector("output").textContent = said(absent.python) || "";
     stopSeeing();
     makeRoom();
     if (innerWidth <= 700) openTasks(false);
@@ -1411,8 +1413,9 @@ async function loadModels() {
   if (!r.ok) throw new Error(r.status);
   const text = await r.text();
   if (text === lastModels) return false;
-  const { models: found, layouts, english } = JSON.parse(text);
+  const { models: found, layouts, english, absent: gone = {} } = JSON.parse(text);
   learn(english);
+  if (JSON.stringify(gone) !== JSON.stringify(absent)) { absent = gone; renderTasks(); }
   // An assembly is a list of places for models we already have.
   const assemblies = layouts.map((a) => {
     const parts = [], missing = [];
