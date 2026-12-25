@@ -74,7 +74,7 @@ Without MCP, the `model-tasks` command reads and writes the same tasks. What it 
 ## Limits
 
 - **There is no login.** The program only listens on `127.0.0.1`. To reach it from elsewhere, put it behind a reverse proxy that checks logins. Never expose it directly.
-- Tested on macOS and Linux. Nobody has tested it on Windows yet.
+- Tested on macOS and Linux. On Windows, GitHub runs part of the automatic tests, and they pass.
 - It shows STL files. Adjusting sizes and assemblies work only with OpenSCAD designs, and need a short settings file for each project.
 - The agent does the changing. The page itself never writes to your models.
 

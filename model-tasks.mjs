@@ -34,7 +34,7 @@ or options (a list to pick from); hint says how to measure, and model is the STL
 for the answer. It replaces the task's earlier questions; answers stay. \`list\` prints them.
 
 --project is the folder name on the page. --model is an STL file name without .stl,
-or a figure's series, such as Thunderjaw; repeat it for several. The page shows a task only on those models, or on every model in
+or a figure's series, such as Robot; repeat it for several. The page shows a task only on those models, or on every model in
 the folder when no --model is given. \`log\` can also set --project and --model.
 
 The owner can mark places on a model. \`show\` then lists them, in the STL file's own

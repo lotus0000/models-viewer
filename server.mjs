@@ -23,6 +23,7 @@ const PORT = Number(process.env.MODELS_PORT || 8795);
 const TIGHT = process.env.MODELS_QUICK ? 1 : 11; // how hard to compress what is kept; a private copy is used only once
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), "public");
 const NAMES = process.env.MODELS_NAMES || path.join(PUBLIC, "..", "names.json");
+const names = async () => JSON.parse(await readFile(NAMES, "utf8").catch((e) => { if (e.code === "ENOENT") return "[]"; throw e; })); // the npm package has none
 const RECORDS = places(process.env, path.join(PUBLIC, "..")), { printlog: PRINTLOG, marks: MARKS } = RECORDS; // tasks, marks and print records
 // depth: 1 = <root>/<project>/..., 2 = <root>/<project>/<worktree>/...
 const { roots: ROOTS, hosts, openscad = "/opt/homebrew/bin/openscad", lumina: LUMINA, quick: QUICK, skip = [] } = JSON.parse(await readFile(process.env.MODELS_CONFIG || path.join(PUBLIC, "..", "config.json"), "utf8"));
@@ -332,7 +333,7 @@ function scan(now = false) {
   if (!now && Date.now() - scannedAt < 3000) return Promise.resolve();
   return (scanning = (async () => {
     const next = new Map(), designs = [];
-    const rules = JSON.parse(await readFile(NAMES, "utf8"));
+    const rules = await names();
     for (const root of ROOTS) {
       const files = [];
       await walk(root.dir, files);
@@ -402,7 +403,7 @@ async function sendCached(req, res, type, key, version, load, quality = 5) {
   res.end(req.method === "HEAD" ? undefined : body);
 }
 // English names of models and sliders, from "en" in names.json and tune.json.
-const english = async () => Object.assign({}, ...(await Promise.all([NAMES, TUNE].map(async (f) => JSON.parse(await readFile(f, "utf8"))))).flat().map((x) => x.en));
+const english = async () => Object.assign({}, ...(await Promise.all([names(), readFile(TUNE, "utf8").then(JSON.parse)])).flat().map((x) => x.en));
 // Page files refer to each other by content (?v=...), so browsers keep them until they really change.
 const ASSETS = { "three.js": [], "compare.js": [], "en.js": [], "base.js": ["en.js"], "settings.js": ["base.js"], "twist.js": [], "app.js": ["three.js", "compare.js", "base.js", "settings.js", "twist.js"], "index.html": ["three.js", "base.js", "settings.js", "twist.js", "app.js"] };
 let assets = null;

@@ -6,6 +6,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { block, box, design, site, sliced } from "./site.mjs";
 import { pack } from "../mesh.mjs";
+import { serve } from "../serve.mjs";
 import { volume } from "../tune.mjs";
 
 let s;
@@ -28,6 +29,14 @@ test("folders named in the settings are left out, wherever they are", async () =
   const { models } = await s.models();
   assert.deepEqual(["a", "b", "c"].filter((n) => models.some((m) => m.stem === n)), ["c"]);
   await rm(`${s.dir}/projects/left out too`, { recursive: true });
+});
+test("without names.json, as in the npm package, the models are listed all the same", async () => {
+  const bare = await serve(s.dir, { MODELS_NAMES: `${s.dir}/no names.json`, MODELS_VERSIONS: `${s.dir}/versions of its own`, MODELS_QUICK: "1" });
+  try {
+    const r = await fetch(bare.url + "/api/models?now");
+    assert.equal(r.status, 200, bare.log());
+    assert.ok((await r.json()).models.some((m) => m.stem === "base"));
+  } finally { await bare.stop(); await rm(`${s.dir}/versions of its own`, { recursive: true, force: true }); }
 });
 test("text is compressed, and unchanged text is not sent again", async () => {
   for (const url of ["/", "/api/models", "/api/tasks"]) {
