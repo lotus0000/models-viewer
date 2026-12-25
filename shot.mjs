@@ -19,8 +19,9 @@ const ENGLISH = {
 };
 /** For every Chrome that is started here. A running Chrome keeps a second copy of itself in a temporary folder on a Mac, with the
  *  same program file. macOS can take that for the program of a Chrome that is just starting, and refuse to start it when the copy
- *  is only half there: "Target closed". So the hidden ones make no copy. Linux on GitHub does not allow Chrome's sandbox. */
-export const CHROME_ARGS = ["--disable-features=MacAppCodeSignClone", ...(process.env.CI && process.platform === "linux" ? ["--no-sandbox"] : [])];
+ *  is only half there: "Target closed". So the hidden ones make no copy. Without a graphics card Chrome draws in software only when it is told that
+ *  it may; with one it still uses the card. Linux on GitHub does not allow Chrome's sandbox. */
+export const CHROME_ARGS = ["--disable-features=MacAppCodeSignClone", "--enable-unsafe-swiftshader", ...(process.env.CI && process.platform === "linux" ? ["--no-sandbox"] : [])];
 /** Chrome or Chromium: the one CHROME names, or where it is usually installed. */
 export function findChrome(env = process.env) {
   if (env.CHROME) return env.CHROME;
@@ -98,10 +99,10 @@ export async function takePictures({ model, views = [], cuts = [], at, radius, a
   const work = await mkdtemp(path.join(tmpdir(), "model-shot-work-"));
   let site, browser, over = false; // promises, so that what is still starting is stopped too
   const goOn = () => { if (over) throw new Problem("stopped"); }; // nothing new starts once the cleaning has begun
-  const stopped = AbortSignal.any([AbortSignal.timeout(180000), ...(signal ? [signal] : [])]);
-  const aborted = new Promise((_, no) => stopped.addEventListener("abort", () => no(signal?.aborted ? signal.reason : new Problem("gave up after 3 minutes")), { once: true }));
+  const stopped = AbortSignal.any([AbortSignal.timeout(300000), ...(signal ? [signal] : [])]);
+  const aborted = new Promise((_, no) => stopped.addEventListener("abort", () => no(signal?.aborted ? signal.reason : new Problem("gave up after 5 minutes")), { once: true }));
   const job = async () => {
-    const start = () => puppeteer.launch({ executablePath: chrome, headless: true, pipe: true, userDataDir: path.join(work, "profile"), args: CHROME_ARGS, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
+    const start = () => puppeteer.launch({ executablePath: chrome, headless: true, pipe: true, timeout: 60000, protocolTimeout: 300000, userDataDir: path.join(work, "profile"), args: CHROME_ARGS, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
     // The Chrome of the person at the Mac still makes such a copy when it starts. That can end ours before it answers, so ours is started once more.
     const launched = () => (goOn(), browser = start().catch((e) => {
       if (process.platform !== "darwin" || e instanceof TimeoutError) throw e;
@@ -129,10 +130,16 @@ export async function takePictures({ model, views = [], cuts = [], at, radius, a
       launched().catch(() => {});
     }
     const page = await (await browser).newPage(), errors = [];
-    page.on("pageerror", (e) => errors.push(e.message));
+    const cantDraw = new Promise((_, no) => page.on("pageerror", (e) => {
+      errors.push(e.message);
+      if (/WebGL context/.test(e.message)) no(new Problem("Chrome can't draw 3D on this computer: WebGL did not start, with the graphics card or in software. chrome://gpu in that Chrome says why"));
+    }));
+    cantDraw.catch(() => {}); // it may come when nobody waits for it any more
     await page.evaluateOnNewDocument((lang) => { localStorage.setItem("unit", "mm"); localStorage.setItem("lang", lang); }, english ? "en" : "zh");
     await page.goto(url + "/?shot", { waitUntil: "load" });
-    await page.waitForFunction(() => window.viewer, { timeout: 25000, polling: 30 }).catch(() => { throw new Problem(`the page at ${url} can't take pictures; it may be older than this command${errors.length ? ` (${errors[0]})` : ""}`); });
+    const ready = page.waitForFunction(() => window.viewer, { timeout: 60000, polling: 30 }).catch(() => { throw new Problem(`the page at ${url} can't take pictures; it may be older than this command${errors.length ? ` (${errors[0]})` : ""}`); });
+    ready.catch(() => {});
+    await Promise.race([ready, cantDraw]);
     const made = await page.evaluate(drawInPage, { id: hit.id, name: isFile ? hit.name : "", views: [...new Set(views)], cuts, at, radius: at ? radius ?? 10 : undefined, apart, pose, compare, words: english ? { ...names, ...ENGLISH } : {} });
     if (made.problem) throw new Problem(made.problem);
     goOn();

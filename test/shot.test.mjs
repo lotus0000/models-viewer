@@ -10,6 +10,7 @@ import { inflateSync } from "node:zlib";
 import { findChrome, Problem, similar, takePictures } from "../shot.mjs";
 import { box, site } from "./site.mjs";
 
+const AT_ONCE = process.env.CI ? 2 : 4; // Chromes that draw in software on a small computer
 const chrome = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const skip = !existsSync(chrome) && "Chrome is not installed";
 const flipped = (stl) => stl.replace(/(vertex .*\n)(vertex .*\n)(vertex .*\n)/g, "$1$3$2");
@@ -66,7 +67,7 @@ test("names that look alike are found", () => {
   assert.deepEqual(similar("phone stand", ["phonestand_20", "lamp_20"]), ["phonestand_20"]);
 });
 
-test("pictures", { skip, concurrency: 4 }, async (t) => {
+test("pictures", { skip, concurrency: AT_ONCE }, async (t) => {
   await Promise.all([
     t.test("without options: one sheet with everything, and the numbers", async () => {
       const r = await shoot("hollow"), sheet = await picture(r.files[0]);
@@ -179,7 +180,7 @@ async function command(args, env = {}, during) {
     return { code, said, wrong, left, running };
   } finally { await rm(tmp, { recursive: true, force: true }); }
 }
-test("the command", { skip, concurrency: 4 }, async (t) => {
+test("the command", { skip, concurrency: AT_ONCE }, async (t) => {
   const dir = path.join(s.dir, "elsewhere"), file = path.join(dir, "new part.stl"), clean = (r) => assert.deepEqual([r.left, r.running], [[], []]);
   await mkdir(dir);
   await writeFile(file, box(12, 8, 4, ([x, y, z]) => [x - 20, y, z]));
@@ -227,15 +228,26 @@ test("the command", { skip, concurrency: 4 }, async (t) => {
       assert.equal((await readFile(count, "utf8")).length, mac ? 4 : 2);
       clean(always);
     }),
+    t.test("a Chrome that can't draw says so, and at once", async () => {
+      const fake = path.join(dir, "chrome without WebGL");
+      await writeFile(fake, `#!/bin/sh\nexec "${findChrome()}" "$@" --disable-3d-apis\n`, { mode: 0o755 });
+      const started = Date.now(), r = await command([file], { CHROME: fake });
+      assert.equal(r.code, 1);
+      assert.match(r.wrong, /^Chrome can't draw 3D on this computer.*\n$/);
+      assert.ok(Date.now() - started < 50000); // it does not wait for the page until the limit
+      clean(r);
+    }),
     t.test("Ctrl-C at any moment leaves nothing behind", async () => {
       await Promise.all([[file, 0], [file, 150], [file, 400], ["hollow", 0], ["hollow", 200]].map(async ([model, wait]) => {
-        const started = Date.now(), r = await command([model], {}, async (p, tmp) => {
+        let stopped;
+        const r = await command([model], {}, async (p, tmp) => {
           for (let i = 0; i < 500 && !(await readdir(tmp)).length; i++) await new Promise((ok) => setTimeout(ok, 10));
           await new Promise((ok) => setTimeout(ok, wait));
+          stopped = Date.now();
           p.kill("SIGINT");
         });
         assert.equal(r.code, 130, r.said + r.wrong);
-        assert.ok(Date.now() - started < 12000);
+        assert.ok(Date.now() - stopped < 12000);
         clean(r);
       }));
     }),
