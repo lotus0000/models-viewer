@@ -12,6 +12,7 @@
 - `public/`：網頁。旋轉、尺寸、顏色、可收合資料夾、任務面板、列印資訊與下載。
 - `examples/`：`--demo` 打開的範例專案，有自己的設定。
 - `docs/record.mjs`：重新產生 README 的圖片。
+- `server.json`：登記到 MCP Registry 用的資料，版本要和 `package.json` 相同。
 - `names.json`：檔名對應的中文名稱、資料夾、英文名稱（`en`），以及 `test`（試印件）或 `old`（舊版）。
 - `slice.py`：用 Bambu Studio 的官方設定切片，用法看 `--help`。預設印表機是 P3C，可用 `--printer` 更改。App 不在 `/Applications` 時，用 `config.json` 的 `bambuStudio` 指定。
 - `model-tasks.mjs`：AI 寫入任務用的指令，用法看 `--help`。資料在 `tasks.jsonl`，不進 git。

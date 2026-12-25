@@ -166,3 +166,8 @@ test("the package holds what it needs, and not the author's settings", () => {
   const { scripts } = JSON.parse(readFileSync(path.join(HERE, "package.json"), "utf8"));
   for (const k of ["build", "prepare", "prepack", "preinstall", "install", "postinstall"]) assert.equal(scripts[k], undefined, k);
 });
+test("the entry for the MCP Registry belongs to this package and version", () => {
+  const read = (f) => JSON.parse(readFileSync(path.join(HERE, f), "utf8")), entry = read("server.json"), own = read("package.json"), [it] = entry.packages;
+  assert.deepEqual([entry.name, entry.version, it.identifier, it.version], [own.mcpName, own.version, own.name, own.version]);
+  assert.ok(entry.description.length <= 100);
+});

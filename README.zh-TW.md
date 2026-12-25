@@ -4,17 +4,17 @@
 
 在 3D 模型上圈出要改的地方，AI 就知道確切的位置。
 
-![在手機架的線槽上畫圈，寫下「太窄」；AI 拿到座標和圖片；改好之後，頁面用紅色標出被移除的部分。](docs/images/demo.gif)
+![在手機架的線槽上畫圈，寫下「太窄」；AI 拿到座標和圖片；改好之後，頁面用紅色標出被移除的部分。](https://raw.githubusercontent.com/lotus0000/models-viewer/main/docs/images/demo.gif)
 
 models-viewer 在瀏覽器裡顯示你 3D 列印專案的 STL，程式在你自己的電腦上執行。
 
 ## 先試試看
 
-需要 Node.js 22.13 以上和 git，不用寫設定檔：
+需要 Node.js 22.13 以上，不用寫設定檔：
 
 ```sh
-npx github:lotus0000/models-viewer --demo          # 打開範例：一個手機架
-npx github:lotus0000/models-viewer ~/my-models     # 打開一個資料夾裡的 STL
+npx models-viewer --demo          # 打開範例：一個手機架
+npx models-viewer ~/my-models     # 打開一個資料夾裡的 STL
 ```
 
 模型檔只會讀取，不會更動。任務、標記、舊版和列印紀錄存在系統的應用程式資料夾，啟動時會印出位置。範例會先複製一份到那裡，可以放心修改。
@@ -37,9 +37,9 @@ npx github:lotus0000/models-viewer ~/my-models     # 打開一個資料夾裡的
 - **照習慣使用**：繁體中文或英文，mm、cm 或 m，電腦和手機版面都有。
 
 <p>
-<img src="docs/images/assembly.png" width="32%" alt="拆開的手機架，共兩個零件">
-<img src="docs/images/section.png" width="32%" alt="手機架的剖面">
-<img src="docs/images/sizes.png" width="32%" alt="調整線槽寬度和托架高度的滑桿">
+<img src="https://raw.githubusercontent.com/lotus0000/models-viewer/main/docs/images/assembly.png" width="32%" alt="拆開的手機架，共兩個零件">
+<img src="https://raw.githubusercontent.com/lotus0000/models-viewer/main/docs/images/section.png" width="32%" alt="手機架的剖面">
+<img src="https://raw.githubusercontent.com/lotus0000/models-viewer/main/docs/images/sizes.png" width="32%" alt="調整線槽寬度和托架高度的滑桿">
 </p>
 
 ## 和 AI 一起用
@@ -47,14 +47,14 @@ npx github:lotus0000/models-viewer ~/my-models     # 打開一個資料夾裡的
 把 models-viewer 加進你的 AI，加一次就好，後面是放模型的資料夾：
 
 ```sh
-claude mcp add models-viewer -- npx -y github:lotus0000/models-viewer mcp ~/my-models   # Claude Code
-codex mcp add models-viewer -- npx -y github:lotus0000/models-viewer mcp ~/my-models    # Codex
+claude mcp add models-viewer -- npx -y models-viewer mcp ~/my-models   # Claude Code
+codex mcp add models-viewer -- npx -y models-viewer mcp ~/my-models    # Codex
 ```
 
 Cursor 和其他用 `mcpServers` 設定檔的程式（例如 `~/.cursor/mcp.json`）：
 
 ```json
-{ "mcpServers": { "models-viewer": { "command": "npx", "args": ["-y", "github:lotus0000/models-viewer", "mcp", "/放模型的資料夾"] } } }
+{ "mcpServers": { "models-viewer": { "command": "npx", "args": ["-y", "models-viewer", "mcp", "/放模型的資料夾"] } } }
 ```
 
 接著就能問，例如：「我在手機架上標了什麼？線槽現在夠寬嗎？」想先用範例試試，把資料夾換成 `--demo`。
@@ -65,7 +65,7 @@ AI 可以：
 - 從各個方向看模型、切開看裡面、放大看一個位置，並和上一版比較；
 - 新增任務，改好設計、重新匯出 STL 之後回報進度。
 
-![AI 拿到的圖：同一比例的六個方向，加上一個斜角](docs/shot.png)
+![AI 拿到的圖：同一比例的六個方向，加上一個斜角](https://raw.githubusercontent.com/lotus0000/models-viewer/main/docs/shot.png)
 
 AI 會給你頁面的連結。AI 的程式開著，頁面就開著；你也可以自己執行 `models-viewer`。AI 不會透過 models-viewer 更動模型檔，改設計用的是它自己的工具。
 

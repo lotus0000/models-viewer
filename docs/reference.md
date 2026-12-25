@@ -12,6 +12,7 @@
 - `public/`: the page. Rotation, sizes, colours, collapsible folders, task panel, print info and downloads.
 - `examples/`: the example project that `--demo` opens, with its own settings.
 - `docs/record.mjs`: makes the pictures in the README again.
+- `server.json`: the entry for the MCP Registry. Its version must be the one in `package.json`.
 - `names.json`: display names and folders for file names, English names (`en`), plus `test` (test prints) or `old` (old versions).
 - `slice.py`: slices with Bambu Studio's official profiles; see `--help`. The default printer is the P3C; change it with `--printer`. If the app is not in `/Applications`, set `bambuStudio` in `config.json`.
 - `model-tasks.mjs`: the command AI agents use to write tasks; see `--help`. Data goes in `tasks.jsonl`, which is not in git.
