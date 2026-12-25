@@ -11,7 +11,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-class Problem extends Error {}
 const HERE = path.dirname(fileURLToPath(import.meta.url)), WINDOWS = process.platform === "win32", MAC = process.platform === "darwin";
 const HELP = `models-viewer: look at the STL files in a folder, in your browser.
 
@@ -24,10 +23,11 @@ const HELP = `models-viewer: look at the STL files in a folder, in your browser.
   --help
 
 Your model files are only read. Stop with Ctrl-C.`;
-let mcp = false;
+let mcp = false, Problem;
 const stop = (why) => { if (mcp) throw new Problem(why); console.error(why); process.exit(1); }; // an agent is told in the answer to what it asked
 const [major, minor] = process.versions.node.split(".").map(Number);
 if (major < 22 || (major === 22 && minor < 13)) stop(`models-viewer needs Node.js 22.13 or later; this is ${process.version}. See https://nodejs.org`);
+({ Problem } = await import("./shot.mjs")); // after the check of the Node version; mcp.mjs knows it as a mistake it can explain
 
 let options, folders;
 try {
@@ -38,6 +38,7 @@ if (options.help) { console.log(HELP); process.exit(0); }
 // The system's own folder for app data. Each set of model folders has its own place in it.
 const appData = path.join(WINDOWS ? process.env.LOCALAPPDATA || path.join(homedir(), "AppData", "Local")
   : MAC ? path.join(homedir(), "Library", "Application Support") : process.env.XDG_DATA_HOME || path.join(homedir(), ".local", "share"), "models-viewer");
+const real = (dir) => { try { return realpathSync(dir); } catch { return dir; } }; // the home folder may be a link
 let data; // where tasks, marks and versions are kept
 async function choose() {
   if (options.demo && folders.length) stop("Use --demo without folders.");
@@ -46,7 +47,7 @@ async function choose() {
     data = path.join(appData, "demo");
     folders = [path.join(data, "projects")];
   } else {
-    if (mcp && !folders.length && [homedir(), path.parse(process.cwd()).root].includes(process.cwd())) stop("Which folder has the models? Put its path after \"mcp\" in the settings of this MCP server.");
+    if (mcp && !folders.length && [real(homedir()), path.parse(process.cwd()).root].includes(real(process.cwd()))) stop("Which folder has the models? Put its path after \"mcp\" in the settings of this MCP server.");
     folders = [...new Set((folders.length ? folders : ["."]).map((f) => {
       const dir = path.resolve(f.replace(/^~(?=$|[\\/])/, homedir())); // Windows leaves the ~ to us
       if (!existsSync(dir)) stop(`There is no folder ${dir}`);

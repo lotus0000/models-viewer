@@ -488,6 +488,7 @@ function readAnswers(id, given) {
 }
 // Task changes from the page.
 function changeTask(number, body, marks) {
+  if (number && !readTasks(RECORDS).has(Number(number))) return "找不到這個任務，請按「更新」";
   const id = number && Number(number), found = id && body.answers && typeof body.answers === "object" ? readAnswers(id, body.answers) : null;
   if (typeof found === "string") return found;
   const text = found ? found.text : String(body.text ?? "").trim().slice(0, 4000);

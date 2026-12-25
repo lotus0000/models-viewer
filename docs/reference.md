@@ -40,7 +40,11 @@ export MODEL_TASKS_FILE="<data folder>/tasks.jsonl" MODELS_MARKS="<data folder>/
 node model-tasks.mjs list       # open tasks
 node model-tasks.mjs show 1     # one task, with its marks
 node model-tasks.mjs log 1 --by Claude --type change --status review --text 'Slot is now 12 mm wide'
+node model-tasks.mjs shot lid                          # pictures of a model on the page, by name
+node model-tasks.mjs shot path/to/lid.stl --cut x=12.5 # any STL file, cut open; the page need not run
 ```
+
+`shot` prints the size, the volume, whether the surface is closed, and the paths of the PNG pictures it took. It needs `npm install` and Chrome; `shot --help` has the other views. For a page on another port than 8795, set `MODELS_PORT`.
 
 ## Install with a config file
 
@@ -123,7 +127,7 @@ Install the development packages first with `npm install`. The tests use OpenSCA
 
 ## Updating the program
 
-Restart after changing `server.mjs`, `mesh.mjs`, `layouts.mjs`, `tune.mjs` or `zip.mjs`. Changes to `public/` or `layouts/` need no restart. `start` in `package.json` has flags that save memory; use the same ones when running it as a background service such as launchd.
+Restart after changing `server.mjs`, `mesh.mjs`, `layouts.mjs`, `tune.mjs`, `tasks.mjs` or `zip.mjs`. Changes to `public/` or `layouts/` need no restart. `start` in `package.json` has flags that save memory; use the same ones when running it as a background service such as launchd.
 
 ## Lumina layered colours
 

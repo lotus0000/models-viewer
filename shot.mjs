@@ -93,7 +93,7 @@ export async function takePictures({ model, views = [], cuts = [], at, radius, a
   const isFile = model.includes("/") || (/\.stl$/i.test(model) && existsSync(model));
   if (isFile) await readStl(model);
   if (!existsSync(chrome)) throw new Problem(`Google Chrome is missing: ${chrome}. Install it, or set CHROME to the program of another Chrome or Chromium`);
-  const { default: puppeteer } = await import("puppeteer-core").catch(() => { throw new Problem(`puppeteer-core is missing; run "npm install" in ${import.meta.dirname}`); });
+  const { default: puppeteer, TimeoutError } = await import("puppeteer-core").catch(() => { throw new Problem(`puppeteer-core is missing; run "npm install" in ${import.meta.dirname}`); });
 
   const work = await mkdtemp(path.join(tmpdir(), "model-shot-work-"));
   let site, browser, over = false; // promises, so that what is still starting is stopped too
@@ -101,7 +101,13 @@ export async function takePictures({ model, views = [], cuts = [], at, radius, a
   const stopped = AbortSignal.any([AbortSignal.timeout(180000), ...(signal ? [signal] : [])]);
   const aborted = new Promise((_, no) => stopped.addEventListener("abort", () => no(signal?.aborted ? signal.reason : new Problem("gave up after 3 minutes")), { once: true }));
   const job = async () => {
-    const launched = () => (goOn(), browser = puppeteer.launch({ executablePath: chrome, headless: true, pipe: true, userDataDir: path.join(work, "profile"), args: CHROME_ARGS, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false }));
+    const start = () => puppeteer.launch({ executablePath: chrome, headless: true, pipe: true, userDataDir: path.join(work, "profile"), args: CHROME_ARGS, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
+    // The Chrome of the person at the Mac still makes such a copy when it starts. That can end ours before it answers, so ours is started once more.
+    const launched = () => (goOn(), browser = start().catch((e) => {
+      if (process.platform !== "darwin" || e instanceof TimeoutError) throw e;
+      goOn();
+      return start();
+    }).catch((e) => { throw e instanceof Problem ? e : new Problem(`Google Chrome did not start: ${e.message.trim().split("\n")[0]}`); }));
     let hit, names = {};
     if (isFile) {
       launched().catch(() => {}); // both take a moment, so start them together

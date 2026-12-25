@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { inflateSync } from "node:zlib";
-import { Problem, similar, takePictures } from "../shot.mjs";
+import { findChrome, Problem, similar, takePictures } from "../shot.mjs";
 import { box, site } from "./site.mjs";
 
 const chrome = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -166,8 +166,9 @@ test("pictures", { skip, concurrency: 4 }, async (t) => {
 // The command, as an AI runs it, with a temporary folder of its own so that anything left behind shows.
 async function command(args, env = {}, during) {
   const tmp = await mkdtemp(path.join(tmpdir(), "models-viewer-cli-"));
+  const { FORCE_COLOR, NO_COLOR, ...clean } = process.env; // with both, Node prints a warning
   try {
-    const p = spawn(process.execPath, [path.join(import.meta.dirname, "..", "model-tasks.mjs"), "shot", ...args], { env: { ...process.env, MODELS_PORT: port, MODEL_TASKS_FILE: path.join(s.dir, "tasks.jsonl"), TMPDIR: tmp, ...env } });
+    const p = spawn(process.execPath, [path.join(import.meta.dirname, "..", "model-tasks.mjs"), "shot", ...args], { env: { ...clean, MODELS_PORT: port, MODEL_TASKS_FILE: path.join(s.dir, "tasks.jsonl"), TMPDIR: tmp, ...env } });
     let said = "", wrong = "";
     p.stdout.on("data", (d) => { said += d; });
     p.stderr.on("data", (d) => { wrong += d; });
@@ -213,6 +214,18 @@ test("the command", { skip, concurrency: 4 }, async (t) => {
         assert.match(r.wrong, words);
         clean(r);
       }));
+    }),
+    t.test("a Chrome that ends while it starts is started once more on a Mac, and then it is said", async () => {
+      const real = findChrome(), fake = path.join(dir, "chrome"), count = path.join(dir, "starts"), mac = process.platform === "darwin";
+      const ends = async (times) => { await rm(count, { force: true }); await writeFile(fake, `#!/bin/sh\necho x >> "${count}"\n[ $(wc -l < "${count}") -gt ${times} ] || kill -ABRT $$\nexec "${real}" "$@"\n`, { mode: 0o755 }); return command([file, "--view", "iso"], { CHROME: fake }); };
+      const once = await ends(1);
+      assert.equal(once.code, mac ? 0 : 1, once.wrong);
+      clean(once);
+      const always = await ends(9);
+      assert.equal(always.code, 1);
+      assert.match(always.wrong, /^Google Chrome did not start: .*\n$/);
+      assert.equal((await readFile(count, "utf8")).length, mac ? 4 : 2);
+      clean(always);
     }),
     t.test("Ctrl-C at any moment leaves nothing behind", async () => {
       await Promise.all([[file, 0], [file, 150], [file, 400], ["hollow", 0], ["hollow", 200]].map(async ([model, wait]) => {

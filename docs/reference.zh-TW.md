@@ -40,7 +40,11 @@ export MODEL_TASKS_FILE="<資料位置>/tasks.jsonl" MODELS_MARKS="<資料位置
 node model-tasks.mjs list       # 未完成的任務
 node model-tasks.mjs show 1     # 一個任務和它的標記
 node model-tasks.mjs log 1 --by Claude --type change --status review --text '線槽改成 12 mm'
+node model-tasks.mjs shot lid                          # 拍網頁上的模型，用名稱找
+node model-tasks.mjs shot path/to/lid.stl --cut x=12.5 # 任何 STL 檔，剖開來看；不用開著網頁
 ```
+
+`shot` 會印出尺寸、體積、表面是否封閉，以及拍好的 PNG 圖片路徑。需要 `npm install` 和 Chrome，其他角度看 `shot --help`。網頁不在 port 8795 時，用 `MODELS_PORT` 指定。
 
 ## 用設定檔安裝
 
@@ -123,7 +127,7 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 
 ## 更新程式
 
-改 `server.mjs`、`mesh.mjs`、`layouts.mjs`、`tune.mjs` 或 `zip.mjs` 後要重新啟動；改 `public/` 或 `layouts/` 不用。`package.json` 的 `start` 帶有省記憶體的參數，用 launchd 等背景服務執行時請用同一組。
+改 `server.mjs`、`mesh.mjs`、`layouts.mjs`、`tune.mjs`、`tasks.mjs` 或 `zip.mjs` 後要重新啟動；改 `public/` 或 `layouts/` 不用。`package.json` 的 `start` 帶有省記憶體的參數，用 launchd 等背景服務執行時請用同一組。
 
 ## Lumina 疊色
 

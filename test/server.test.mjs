@@ -94,6 +94,9 @@ test("only this page may write, and bad input is refused", async () => {
   assert.equal((await post(url, { result: "good", photos: ["bm90IGEgcGhvdG8="] })).status, 400);
   assert.equal((await post("/api/prints/0000000000000000", { result: "good" })).status, 404);
   assert.equal((await post("/api/tasks", { title: " " })).status, 400);
+  const none = await post("/api/tasks/9999", { text: "x" });
+  assert.equal(none.status, 400);
+  assert.match(await none.text(), /找不到這個任務/);
 });
 test("print records and tasks are saved, and a record can be deleted", async () => {
   const m = await base(), url = "/api/prints/" + m.id, photo = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(200)]);

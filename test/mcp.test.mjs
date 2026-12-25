@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -104,7 +104,7 @@ test("mistakes are answered so that the agent can put them right", async () => {
   await says("look_at_model", { model: "part", view: "top" }, /no "view"; use: model, views/);
   await says("look_at_model", { model: "part", views: ["top", "front", "iso"], cuts: [{ axis: "x", at: 1 }, { axis: "x", at: 2 }, { axis: "x", at: 3 }] }, /9 pictures/);
   await says("read_task", { task: 7 }, /no task 7/);
-  await says("update_task", { task: 7, text: "x" }, /no task 7/);
+  await says("update_task", { task: 7, text: "x" }, /^There is no task 7\. See list_tasks\.$/);
   await says("update_task", { task: 7, text: " " }, /text is empty/);
   await says("add_task", { title: "x", models: ["none"] }, /no model "none"/);
   await says("add_task", { title: "x", by: "主人" }, /your own name/);
@@ -131,8 +131,16 @@ test("an empty folder waits for the first model; a missing one is said", async (
   assert.match((await c.call("list_models")).text, /1 x 2 x 3 mm/);
   const r = await none.call("list_models");
   assert.ok(r.isError);
-  assert.match(r.text, /There is no folder .*nowhere/);
+  assert.match(r.text, /^There is no folder .*nowhere$/);
+  assert.doesNotMatch(none.errors(), /^ +at /m);
   await Promise.all([c.end(), none.end()]);
+});
+test("started in the home folder, it asks for a folder, also when the home folder is a link", { skip: process.platform === "win32" }, async () => {
+  await mkdir(path.join(dir, "home"));
+  await symlink(path.join(dir, "home"), path.join(dir, "home link"));
+  const c = await client("home", [], { cwd: path.join(dir, "home"), env: { HOME: path.join(dir, "home link") } });
+  assert.match((await c.call("list_models")).text, /^Which folder has the models/);
+  await c.end();
 });
 test("several agents share one page, and go on when the first one ends", async () => {
   await put("s/part.stl", box(10, 10, 10));

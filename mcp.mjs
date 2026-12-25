@@ -201,7 +201,9 @@ export function serveMcp({ open, input = process.stdin, output }) {
       return `Added ${line(t, say)}\n${hits[0]?.link || url}`;
     },
     async update_task({ task, text, status, type = "note", next, by }, signal, name) {
-      const { url, records, all, say, about } = await look(), t = writeTask(records, { id: task, text, status, type, next, by: author(by, name) }), m = all.find(about(t));
+      const { url, records, tasks, all, say, about } = await look();
+      if (!tasks.has(task)) throw new Problem(`There is no task ${task}. See list_tasks.`);
+      const t = writeTask(records, { id: task, text, status, type, next, by: author(by, name) }), m = all.find(about(t));
       return `Saved: ${line(t, say)}\n${m?.link || url}`;
     },
   };
