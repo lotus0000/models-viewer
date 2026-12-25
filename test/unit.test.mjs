@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { buildSync } from "esbuild";
 import { readLayout } from "../layouts.mjs";
 import { pack, wholeStl } from "../mesh.mjs";
 import { area, split, volume } from "../public/compare.js";
 import { bend, crossing, ends, follow, gather, meant, places, put, settle, shift, within } from "../public/twist.js";
-import { box } from "./site.mjs";
+import { unzip } from "../zip.mjs";
+import { box, sliced } from "./site.mjs";
 
 const HERE = path.join(import.meta.dirname, "..");
 function unpack(b) {
@@ -40,9 +43,24 @@ test("comparing versions finds only what changed", () => {
   const grown = area(split(b, a, 0.5).changed); // the new top (100) and four 2 mm strips (80)
   assert.ok(Math.abs(grown - 180) < 12, `changed area ${grown}`);
 });
+test("a zip that claims impossible sizes is refused before any memory is taken", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "models-viewer-zip-")), file = path.join(dir, "a.3mf"), name = "Metadata/slice_info.config";
+  try {
+    await writeFile(file, sliced());
+    assert.match(String(await unzip(file, name)), /prediction/);
+    for (const claim of [{ part: 0xfffffff0 }, { part: 4e8 }, { list: 0xfffffff0 }, { list: 4e8 }, { at: 0xfffffff0 }, { listAt: 0xfffffff0 }, { part: 100000 }]) {
+      await writeFile(file, sliced(claim));
+      await assert.rejects(unzip(file, name), /sizes in the zip/, JSON.stringify(claim));
+    }
+    await writeFile(file, Buffer.concat([Buffer.alloc(25e6), sliced({ part: 24e6, at: 0 })])); // the file is that long, the part is too much
+    await assert.rejects(unzip(file, name));
+    await writeFile(file, sliced().subarray(0, 60));
+    await assert.rejects(unzip(file, name), /not a zip/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
 test("public/three.js is up to date with three-entry.js", () => {
-  const out = execFileSync(path.join(HERE, "node_modules/.bin/esbuild"), ["three-entry.js", "--bundle", "--format=esm", "--minify", "--legal-comments=inline", "--log-level=error"], { cwd: HERE, maxBuffer: 3e7 });
-  assert.ok(out.equals(readFileSync(path.join(HERE, "public/three.js"))), "run: npm run bundle");
+  const { outputFiles: [out] } = buildSync({ absWorkingDir: HERE, entryPoints: ["three-entry.js"], bundle: true, format: "esm", minify: true, legalComments: "inline", write: false });
+  assert.ok(Buffer.from(out.contents).equals(readFileSync(path.join(HERE, "public/three.js"))), "run: npm run bundle");
 });
 
 // On the owner's computer the real designs are checked too: a renamed part shows up here.

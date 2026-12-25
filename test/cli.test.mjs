@@ -10,7 +10,7 @@ import { after, before, test } from "node:test";
 import puppeteer from "puppeteer-core";
 import { meshProblem, volume } from "../tune.mjs";
 import { pack } from "../mesh.mjs";
-import { box } from "./site.mjs";
+import { box, sliced } from "./site.mjs";
 
 const HERE = path.join(import.meta.dirname, ".."), CLI = path.join(HERE, "cli.mjs");
 const chrome = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -60,6 +60,15 @@ test("a folder opens without a config file, and nothing is written into it", asy
   // Other sites stay out, as with a config file.
   assert.equal((await fetch(s.url + "/api/tasks", { method: "POST", headers: { "content-type": "application/json", origin: "https://evil.example" }, body: "{}" })).status, 403);
 });
+test("a sliced file beside a model shows its print facts, and a broken one does no harm", async () => {
+  await put("sliced/cube.stl", box(10, 10, 10));
+  await put("sliced/cube_one.gcode.3mf", sliced());
+  await put("sliced/vase/vase.stl", box(20, 20, 20));
+  await put("sliced/vase/vase_one.gcode.3mf", sliced({ part: 0xfffffff0 }));
+  await put("sliced/vase/vase_two.gcode.3mf", sliced({ list: 0xfffffff0 }));
+  const s = await start(["sliced"]), { models: list } = await models(s);
+  assert.deepEqual(Object.fromEntries(list.map((m) => [m.stem, m.slices.map((x) => [x.seconds, x.grams])])), { cube: [[3600, 12.5]], vase: [] });
+});
 test("several folders, a path with spaces, and the current folder", async () => {
   const s = await start(["one", "two words"]);
   assert.deepEqual((await models(s)).models.map((m) => m.title).sort(), ["one", "two words", "vase"]);
@@ -103,7 +112,7 @@ test("no STL files, no such folder and wrong options are explained", async () =>
 });
 test("without Python and OpenSCAD the page works and says what is missing", async () => {
   const s = await start(["--demo"], { own: path.join(dir, "home4") }), { models: list, layouts, absent } = await models(s);
-  assert.match(s.out, /Python[^]*OpenSCAD[^]*Bambu Studio/);
+  assert.match(s.out, /(?:Python|on Windows)[^]*OpenSCAD[^]*Bambu Studio/);
   assert.deepEqual(Object.keys(absent), ["python", "openscad", "slicer"]);
   assert.equal(layouts[0].parts.back.length, 1); // the places that came with the example
   assert.match(layouts[0].problem, /OpenSCAD/);
@@ -146,7 +155,7 @@ test("the page follows the browser's language until another one is chosen", { sk
       await page.waitForFunction(() => document.querySelector("#list button"), { timeout: 8000 });
       if (!chosen && language === "de-DE") {
         await page.click("#taskbtn");
-        await page.waitForFunction(() => /install Python/.test(document.querySelector("#taskpanel").textContent), { timeout: 8000 });
+        await page.waitForFunction(() => /install Python|on Windows/.test(document.querySelector("#taskpanel").textContent), { timeout: 8000 });
       }
     }
   } finally { await browser.close(); }

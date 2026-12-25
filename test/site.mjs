@@ -19,7 +19,7 @@ export async function site() {
     await writeFile(f, body);
     await utimes(f, t, t);
   };
-  await put("config.json", JSON.stringify({ roots: [{ label: "專案", dir: path.join(dir, "projects"), depth: 1 }], hosts: [], python: process.env.MODELS_PYTHON || "python3.14" }));
+  await put("config.json", JSON.stringify({ roots: [{ label: "專案", dir: path.join(dir, "projects"), depth: 1 }], hosts: [], python: process.env.MODELS_PYTHON || "python3.14", openscad: process.env.MODELS_OPENSCAD || "/opt/homebrew/bin/openscad" }));
   await put("projects/demo/base.stl", box(40, 30, 5));
   await put("projects/demo/lid.stl", box(40, 30, 3, ([x, y, z]) => [x + 1, 2 - z, y + 3]), 90);
   await put("projects/demo/design.scad", design(5));
@@ -57,3 +57,22 @@ else { base(); translate([0, 0, ${height} + (part == "exploded" ? 20 : 0)]) lid(
 `;
 // The server looks at the folders at most once every 3 seconds.
 export const nextScan = () => new Promise((r) => setTimeout(r, 3100));
+// A .3mf (a zip with nothing compressed). `claim` changes the sizes it says it has.
+export function zip(files, claim = {}) {
+  const bodies = [], list = [];
+  let at = 0;
+  for (const [name, text] of Object.entries(files)) {
+    const body = Buffer.from(text), head = Buffer.alloc(30), entry = Buffer.alloc(46);
+    head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(name.length, 26);
+    entry.writeUInt32LE(0x02014b50, 0); entry.writeUInt32LE(claim.part ?? body.length, 20); entry.writeUInt16LE(name.length, 28); entry.writeUInt32LE(claim.at ?? at, 42);
+    bodies.push(head, Buffer.from(name), body); list.push(entry, Buffer.from(name));
+    at += 30 + name.length + body.length;
+  }
+  const names = Buffer.concat(list), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt32LE(claim.list ?? names.length, 12); end.writeUInt32LE(claim.listAt ?? at, 16);
+  return Buffer.concat([...bodies, names, end]);
+}
+export const sliced = (claim) => zip({
+  "Metadata/slice_info.config": '<config><plate><metadata key="prediction" value="3600"/><metadata key="weight" value="12.5"/><object identify_id="1"/></plate></config>',
+  "Metadata/project_settings.config": JSON.stringify({ wall_loops: "3", bottom_shell_layers: "4", layer_height: "0.2", enable_support: "0", filament_type: ["PLA"], curr_bed_type: "Textured PEI Plate", printer_model: "Printer" }),
+}, claim);
