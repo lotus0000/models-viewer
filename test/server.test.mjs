@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readdir } from "node:fs/promises";
 import { get } from "node:http";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { block, box, design, nextScan, site } from "./site.mjs";
+import { block, box, design, nextScan, site, sliced } from "./site.mjs";
 import { pack } from "../mesh.mjs";
 import { volume } from "../tune.mjs";
 
@@ -151,6 +151,25 @@ test("marks are saved with their pictures as a task the AIs can read", async () 
   assert.match(said, /2\. base 畫線圈出 X 1~8、Y 2~9、Z 5~5/);
   assert.ok(said.includes(`圖 2: ${s.dir}/marks/${id}-2.jpg`));
   assert.match(tool("list"), /有 2 個標記/);
+});
+test("one broken sliced file does not hide the prints after it", async () => {
+  for (const [sha, label] of [["1", "first"], ["2", "second"]]) for (const [end, body] of [[".3mf", "x"], [".png", "x"], [".json", JSON.stringify({ name: "g.3mf", at: 1, label, colors: [] })], [".gcode.3mf", label === "first" ? "broken" : sliced()]])
+    await s.put(`versions/prints/${sha.repeat(64)}${end}`, body);
+  await nextScan();
+  const found = (await s.models()).models.filter((m) => /^(first|second)$/.test(m.label)).sort((a, b) => (a.label < b.label ? -1 : 1));
+  assert.deepEqual(found.map((m) => [m.label, m.slices.map((x) => x.seconds)]), [["first", []], ["second", [3600]]]);
+});
+test("model-tasks.py knows the folders of the page it writes for", { skip: process.platform === "win32" }, async () => {
+  const add = async (rel, names, env = {}) => {
+    if (names !== null) await s.put(`${rel}/names.json`, names); else await s.put(`${rel}/keep`, "");
+    const { MODELS_NAMES, ...clean } = process.env;
+    return spawnSync(process.env.MODELS_PYTHON || "python3.14", [fileURLToPath(new URL("../model-tasks.py", import.meta.url)), "add", "wider", "--by", "Test", "--project", "Phone stand"], { encoding: "utf8", env: { ...clean, MODEL_TASKS_FILE: `${s.dir}/${rel}/tasks.jsonl`, ...env } });
+  };
+  const quiet = (r) => { assert.equal(r.status, 0, r.stderr); assert.doesNotMatch(r.stderr, /warning/); };
+  for (const [i, names] of [null, "", "[]", '[{"title":"Phone stand"}]'].entries()) quiet(await add(`names${i}`, names));
+  const other = await add("names4", '[{"title":"Vase"}]');
+  assert.match(other.stderr, /warning.*Folders: Vase/);
+  quiet(await add("names4", null, { MODELS_NAMES: `${s.dir}/names3/names.json` }));
 });
 test("sizes can be tried without changing the project", async () => {
   const get = async () => (await s.models()).models.find((m) => m.stem === "block");

@@ -25,7 +25,7 @@ repo 裡的 `names.json`、`tune.json`、`layouts/` 是作者自己專案的設�
 
 ## 用設定檔安裝
 
-適合長期執行、用自己的設定。需要 Node.js 22 以上和 Python 3.12 以上；`config.json` 沒指定時，用 Homebrew 的 3.14。組裝圖和調整尺寸需要 OpenSCAD，切片需要 Bambu Studio。
+適合長期執行、用自己的設定。需要 Node.js 22 以上和 Python 3.12 以上；`config.json` 沒指定時，用 Homebrew 的 3.14。組裝圖和調整尺寸需要 OpenSCAD，用 `slice.py` 切片需要 Bambu Studio，只支援 macOS。
 
 ```sh
 npm install
@@ -34,6 +34,8 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 ```
 
 `config.json` 有你的本機路徑和網域，已列在 `.gitignore`，不要提交。`tasks.jsonl`、`versions/`、`printlog/`、`marks/` 也一樣。
+
+這樣啟動時，頁面一開始是繁體中文，可以用搜尋旁的設定按鈕改成英文。
 
 ## 寫入與下載
 
@@ -101,7 +103,7 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 
 ## 更新程式
 
-改 `server.mjs`、`mesh.mjs`、`layouts.mjs` 或 `tune.mjs` 後要重新啟動；改 `public/` 或 `layouts/` 不用。`package.json` 的 `start` 帶有省記憶體的參數，用 launchd 等背景服務執行時請用同一組。
+改 `server.mjs`、`mesh.mjs`、`layouts.mjs`、`tune.mjs` 或 `zip.mjs` 後要重新啟動；改 `public/` 或 `layouts/` 不用。`package.json` 的 `start` 帶有省記憶體的參數，用 launchd 等背景服務執行時請用同一組。
 
 ## Lumina 疊色
 

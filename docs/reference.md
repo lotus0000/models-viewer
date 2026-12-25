@@ -25,7 +25,7 @@
 
 ## Install with a config file
 
-For a page that keeps running, with your own settings. You need Node.js 22 or later and Python 3.12 or later. The Python that is used unless `config.json` says otherwise is Homebrew's 3.14. Assemblies and dimension changes need OpenSCAD. Slicing needs Bambu Studio.
+For a page that keeps running, with your own settings. You need Node.js 22 or later and Python 3.12 or later. The Python that is used unless `config.json` says otherwise is Homebrew's 3.14. Assemblies and dimension changes need OpenSCAD. Slicing with `slice.py` needs Bambu Studio and works on macOS only.
 
 ```sh
 npm install
@@ -34,6 +34,8 @@ npm start                            # port 8795 by default; change it with MODE
 ```
 
 `config.json` holds your local paths and domain. It is in `.gitignore`; do not commit it. The same goes for `tasks.jsonl`, `versions/`, `printlog/` and `marks/`.
+
+Started this way, the page opens in Traditional Chinese. The settings button beside the search box changes it to English.
 
 ## Writes and downloads
 
@@ -101,7 +103,7 @@ Install the development packages first with `npm install`. The tests use Python,
 
 ## Updating the program
 
-Restart after changing `server.mjs`, `mesh.mjs`, `layouts.mjs` or `tune.mjs`. Changes to `public/` or `layouts/` need no restart. `start` in `package.json` has flags that save memory; use the same ones when running it as a background service such as launchd.
+Restart after changing `server.mjs`, `mesh.mjs`, `layouts.mjs`, `tune.mjs` or `zip.mjs`. Changes to `public/` or `layouts/` need no restart. `start` in `package.json` has flags that save memory; use the same ones when running it as a background service such as launchd.
 
 ## Lumina layered colours
 
@@ -111,7 +113,7 @@ Restart after changing `server.mjs`, `mesh.mjs`, `layouts.mjs` or `tune.mjs`. Ch
 ## Figures
 
 - Stored with the layered colour samples: `versions/prints/<sha256 of the 3MF>` plus `.3mf`, `.glb`, `.png` and `.json`. They are not in git, because other people's work must not be redistributed.
-- The `.json` uses `title: "手辦"` (figure), `figure: true`, `source`, `series` (which figure; entries with the same one share a folder inside 「手辦」), `label`, `note`, `colors` `steps` (print steps, one per line), `plates` (`name` and `seconds` of each plate; shows the progress list) and `view` (how it opens, such as `above`). Colours come from the GLB and do not follow the page's colour setting. If the GLB has no normals, the page computes them.
+- The `.json` uses `title: "手辦"` (figure), `figure: true`, `source`, `series` (which figure; entries with the same one share a folder inside 「手辦」), `label`, `note`, `colors`, `steps` (print steps, one per line), `plates` (`name` and `seconds` of each plate; shows the progress list) and `view` (how it opens, such as `above`). Colours come from the GLB and do not follow the page's colour setting. If the GLB has no normals, the page computes them.
 - Ticks in the progress list are in `printlog/plates.json`, by the 3MF's sha256. A new 3MF starts from zero; if its plates are the same, change the key to the new sha256 before restarting.
 - To let a figure be taken apart, give the GLB one mesh per part: `name` is shown when the part is clicked, and `extras.apart` is how far it moves, `[x, y, z]` in mm with Z up.
 - A figure with joints has `joints` (and `poses`) in the outermost `extras` of its GLB. The 「扭動」 (twist) and 「姿勢」 (pose) buttons show only then:

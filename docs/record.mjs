@@ -121,6 +121,23 @@ try {
   await frame(page, 2.9);
   await page.close();
 
+  // Still pictures.
+  const still = async (name, prepare, side, width) => { // the square to the right of the list
+    const p = await visit("/#asm-phone-stand", width, side), clip = { x: 300, y: 0, width: side, height: side };
+    await prepare(p);
+    await settle(p);
+    await settle(p);
+    const png = path.join(home, name);
+    await p.screenshot({ path: png, clip });
+    execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", png, "-vf", "split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=none", "-map_metadata", "-1", path.join(OUT, name)]);
+    await p.close();
+  };
+  await still("sizes.png", async (p) => { // before the design is changed below
+    await choose(p, "Back");
+    await p.evaluate(() => { document.querySelector("#info > details").open = true; document.querySelector(".tune").open = true; const r = document.querySelector(".tune input"); r.value = 12; r.dispatchEvent(new Event("input")); r.dispatchEvent(new Event("change")); });
+    await p.waitForFunction(() => /Download adjusted/.test(document.querySelector("#info").textContent));
+  }, 880, 1180);
+
   // 3. The design is changed and exported again, then compared with the version before.
   const design = path.join(project, "phone-stand.scad");
   await writeFile(design, (await readFile(design, "utf8")).replace("slot_width = 7;", "slot_width = 12;"));
@@ -142,26 +159,8 @@ try {
   }
   await page.close();
 
-  // Still pictures.
-  const still = async (name, prepare, side, width) => { // the square to the right of the list
-    const p = await visit("/#asm-phone-stand", width, side), clip = { x: 300, y: 0, width: side, height: side };
-    await prepare(p);
-    await settle(p);
-    await settle(p);
-    const png = path.join(home, name);
-    await p.screenshot({ path: png, clip });
-    execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", png, "-vf", "split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=none", "-map_metadata", "-1", path.join(OUT, name)]);
-    await p.close();
-  };
   await still("assembly.png", async (p) => { await fold(p); await p.click("#apart"); }, 600);
   await still("section.png", async (p) => { await fold(p); await p.click("#section"); await p.click("#cut [data-axis='0']"); }, 600);
-  await still("sizes.png", async (p) => {
-    await choose(p, "Back");
-    await p.evaluate(() => { document.querySelector("#info > details").open = true; document.querySelector(".tune").open = true; const r = document.querySelector(".tune input"); r.value = 18; r.dispatchEvent(new Event("input")); r.dispatchEvent(new Event("change")); });
-    await p.waitForFunction(() => /Download adjusted/.test(document.querySelector("#info").textContent));
-    await p.evaluate(() => document.querySelector(".tune").scrollIntoView());
-  }, 800, 1100);
-
   // Frames keep their own time, so still moments cost nothing and nothing flickers.
   const list = path.join(home, "frames.txt");
   await writeFile(list, frames.map(([f, s]) => `file '${f}'\nduration ${s}`).join("\n") + `\nfile '${frames.at(-1)[0]}'\n`);

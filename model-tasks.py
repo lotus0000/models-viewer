@@ -38,7 +38,8 @@ problems sets the task back to todo.
 import argparse, datetime, fcntl, json, os, sys
 
 FILE = os.environ.get("MODEL_TASKS_FILE", os.path.expanduser("~/.config/models-viewer/tasks.jsonl"))
-NAMES = os.path.join(os.path.dirname(os.path.realpath(__file__)), "names.json")
+# The folders on the page: beside the task file when that is given, otherwise beside this script.
+NAMES = os.environ.get("MODELS_NAMES") or os.path.join(os.path.dirname(os.path.abspath(FILE) if "MODEL_TASKS_FILE" in os.environ else os.path.realpath(__file__)), "names.json")
 PRINTLOG = os.environ.get("MODELS_PRINTLOG", os.path.expanduser("~/.config/models-viewer/printlog"))
 MARKS = os.environ.get("MODELS_MARKS", os.path.expanduser("~/.config/models-viewer/marks"))
 RESULT = {"good": "合用", "adjust": "要調整", "failed": "失敗"}
@@ -144,8 +145,9 @@ def main():
         hold.update({m.removesuffix(".stl"): "" for m in o.ready})
         if hold: e["hold"] = hold
         project = o.project or tasks.get(e["task"], {}).get("project", "")
-        known = [x["title"] for x in json.load(open(NAMES, encoding="utf-8"))] + ["手辦"]
-        if project and project not in known:
+        known = [x["title"] for x in json.load(open(NAMES, encoding="utf-8"))] if os.path.exists(NAMES) and os.path.getsize(NAMES) else []
+        if known: known.append("手辦")
+        if project and known and project not in known:
             print(f'warning: project "{project}" is not a folder on the page, so this shows only under 看全部. Folders: {", ".join(known)}', file=sys.stderr)
         f.write(json.dumps(e, ensure_ascii=False) + "\n"); f.flush()
         t = fold([json.dumps(x) for x in tasks.get(e["task"], {"log": []})["log"]] + [json.dumps(e)])[e["task"]]

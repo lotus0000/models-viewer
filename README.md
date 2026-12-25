@@ -25,12 +25,12 @@ You can view models without any other program. Some features need one:
 |---|---|
 | save tasks and marks | Python 3.12 or later |
 | adjust sizes and update assemblies | [OpenSCAD](https://openscad.org) |
-| slice from the command line | [Bambu Studio](https://bambulab.com/download/studio) |
+| slice from the command line (macOS only) | Python 3 and [Bambu Studio](https://bambulab.com/download/studio) |
 
 ## What you can do with it
 
 - **Mark** points or draw circles on a model, and save them as a task for your AI agent.
-- **Compare** a model with its earlier versions. They are kept each time a file changes.
+- **Compare** a model with its earlier versions. A copy is kept when the running program sees a changed file: on Refresh, or every 5 minutes.
 - **Look inside**: measure, cut a section, or take an assembly apart.
 - **Adjust sizes** with sliders, from the project's own OpenSCAD design, and download the new STL.
 - **Get ready to print**: see time and filament of sliced files, and write down how each print came out.
@@ -55,7 +55,7 @@ python3 model-tasks.py log 1 --by Claude --type change --status review --text 'S
 
 For each mark the agent gets the part, the position in the STL file's own coordinates (mm), the direction of the surface, the thickness there, and a picture. It then changes your design and exports the STL again. Press Refresh on the page to see the new version and compare it.
 
-The words around the numbers are in Chinese for now.
+What `model-tasks.py` prints is in Chinese for now.
 
 ## Limits
 

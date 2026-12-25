@@ -25,12 +25,12 @@ npx github:lotus0000/models-viewer ~/my-models     # 打開一個資料夾裡的
 |---|---|
 | 儲存任務和標記 | Python 3.12 以上 |
 | 調整尺寸、更新組裝圖 | [OpenSCAD](https://openscad.org) |
-| 用指令切片 | [Bambu Studio](https://bambulab.com/download/studio) |
+| 用指令切片（只支援 macOS） | Python 3 和 [Bambu Studio](https://bambulab.com/download/studio) |
 
 ## 可以做什麼
 
 - **標記**：在模型上點位置或畫圈，存成任務交給 AI。
-- **比較版本**：檔案每次更新都會留下舊版，隨時可以對照差異。
+- **比較版本**：程式執行時看到檔案變了（按「更新」時，或每 5 分鐘）就會留一份，可以對照新舊差異。
 - **看細節**：量尺寸、切剖面，或把組裝圖拆開來看。
 - **調整尺寸**：拉滑桿就用專案的 OpenSCAD 設計重做零件，並下載新的 STL。
 - **準備列印**：看切片檔的時間和用料，記下每次印出來的結果。
@@ -44,10 +44,10 @@ npx github:lotus0000/models-viewer ~/my-models     # 打開一個資料夾裡的
 
 ## 和 AI 一起用
 
-只要 AI 能在你的電腦上執行指令，就能讀任務。先 clone 這個 repo，再告訴 AI 資料夾的位置：
+只要 AI 能在你的電腦上執行指令，就能讀任務。先 clone 這個 repo，再把啟動時印出的資料位置（`Data` 那一行）告訴 AI：
 
 ```sh
-export MODEL_TASKS_FILE="<資料夾>/tasks.jsonl" MODELS_MARKS="<資料夾>/marks" MODELS_PRINTLOG="<資料夾>/printlog"
+export MODEL_TASKS_FILE="<資料位置>/tasks.jsonl" MODELS_MARKS="<資料位置>/marks" MODELS_PRINTLOG="<資料位置>/printlog"
 python3 model-tasks.py list       # 未完成的任務
 python3 model-tasks.py show 1     # 一個任務和它的標記
 python3 model-tasks.py log 1 --by Claude --type change --status review --text '線槽改成 12 mm'
@@ -57,7 +57,7 @@ python3 model-tasks.py log 1 --by Claude --type change --status review --text '�
 
 ## 限制
 
-- **程式沒有登入功能。** 它只聽 `127.0.0.1`。要從外面連線，請放在會驗證登入的反向代理後面，不要直接對外開放。
+- **程式沒有登入功能。** 它只監聽 `127.0.0.1`。要從外面連線，請放在會驗證登入的反向代理後面，不要直接對外開放。
 - 在 macOS 和 Linux 上測過。Windows 還沒有人測過，而且目前不能儲存任務和標記。
 - 只顯示 STL。調整尺寸和組裝圖只支援 OpenSCAD 設計，每個專案要寫一小份設定。
 - 動手改模型的是 AI，頁面本身不會寫入你的模型檔。
