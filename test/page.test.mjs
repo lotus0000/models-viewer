@@ -3,20 +3,25 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { after, before, test } from "node:test";
 import puppeteer from "puppeteer-core";
-import { box, design, nextScan, site } from "./site.mjs";
+import { CHROME_ARGS } from "../shot.mjs";
+import { box, design, site } from "./site.mjs";
 
 const chrome = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const skip = !existsSync(chrome) && "Chrome is not installed";
 let s, browser, page, problems = [];
-const settle = (ms = 150) => new Promise((r) => setTimeout(r, ms));
+// The page draws with the next frame, which comes late on a busy computer. After two frames everything asked for until now is drawn.
+const frames = (p = page) => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+const settle = async (ms = 150, p = page) => { await new Promise((r) => setTimeout(r, ms)); await frames(p); };
+const canvasOf = async (p = page) => { await frames(p); return (await p.$("canvas")).screenshot({ encoding: "base64" }); };
 const text = (sel) => page.$eval(sel, (e) => e.textContent);
 const until = (f, ...args) => page.waitForFunction(f, { timeout: 8000, polling: 50 }, ...args);
+const refresh = async () => { await until(() => !document.querySelector("#refresh").disabled); await page.click("#refresh"); }; // it rests for a moment after each use
 const shows = (words) => until((w) => document.querySelector("#info").textContent.includes(w), words);
 const choose = (name) => page.evaluate((n) => [...document.querySelectorAll("#list button")].find((b) => b.innerText.startsWith(n)).click(), name);
 const pressed = (sel) => page.$eval(sel, (e) => e.getAttribute("aria-pressed"));
 // Is there something drawn that is not the background?
 async function drawn(p = page) {
-  const png = await (await p.$("canvas")).screenshot({ encoding: "base64" });
+  const png = await canvasOf(p);
   return p.evaluate(async (b) => {
     const image = await createImageBitmap(await (await fetch("data:image/png;base64," + b).catch(() => ({ blob: () => new Blob([Uint8Array.from(atob(b), (c) => c.charCodeAt(0))]) }))).blob());
     const c = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }).getContext("2d");
@@ -37,7 +42,7 @@ async function visit(viewport) {
 before(async () => {
   if (skip) return;
   s = await site();
-  browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader", ...(process.env.CI && process.platform === "linux" ? ["--no-sandbox"] : [])] });
+  browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader", ...CHROME_ARGS] });
   page = await visit({ width: 1200, height: 800 });
 });
 after(async () => { await browser?.close(); await s?.close(); });
@@ -149,10 +154,10 @@ test("marks on the model become a task that shows them again", { skip }, async (
   await page.evaluate(() => { [...document.querySelectorAll("#taskhead button")].find((b) => b.textContent === "只看選取的")?.click(); document.querySelector("#taskbtn").click(); });
 });
 test("the refresh button brings new versions, moved parts and lets versions be compared", { skip }, async () => {
-  await nextScan();
   await s.put("projects/demo/base.stl", box(40, 30, 7), 30);
   await s.put("projects/demo/design.scad", design(7), 30);
-  await page.click("#refresh");
+  await s.models();
+  await refresh();
   await shows("高 0.70 cm");
   await page.select("#info select", "0");
   await shows("外框 4.000 × 3.000 × 0.500 → 4.000 × 3.000 × 0.700 cm");
@@ -188,8 +193,8 @@ test("a figure keeps its own colours", { skip }, async () => {
   await s.put(base + ".glb", Buffer.concat([word(0x46546c67, 2, 28 + json.length + bin.length, json.length, 0x4e4f534a), Buffer.from(json), word(bin.length, 0x4e4942), bin]));
   await s.put(base + ".3mf", "x");
   await s.put(base + ".json", JSON.stringify({ name: "f.3mf", at: 1, title: "手辦", figure: true, label: "小恐龍", source: "MakerWorld", colors: ["#ff0000"], steps: ["先印第 1 盤", "再印第 2 盤"] }));
-  await nextScan();
-  await page.click("#refresh");
+  await s.models();
+  await refresh();
   await until(() => [...document.querySelectorAll("#list button")].some((b) => b.textContent.startsWith("小恐龍")));
   await page.evaluate(() => [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith("小恐龍")).click());
   await shows("手辦｜小恐龍");
@@ -227,8 +232,8 @@ test("a figure comes apart, and a click names the part in all its colours", { sk
   await s.put(base + ".glb", Buffer.concat([word(0x46546c67, 2, 28 + chunk.length + bin.length, chunk.length, 0x4e4f534a), chunk, word(bin.length, 0x4e4942), bin]));
   await s.put(base + ".3mf", "x");
   await s.put(base + ".json", JSON.stringify({ name: "h.3mf", at: 1, title: "手辦", figure: true, series: "Dino set", label: "two blocks", source: "MakerWorld", view: "top", colors: ["#ff0000", "#0000ff"], plates: [{ name: "left", seconds: 7200 }, { name: "right", seconds: 3600 }] }));
-  await nextScan();
-  await page.click("#refresh");
+  await s.models();
+  await refresh();
   await until(() => [...document.querySelectorAll("#list button")].some((b) => b.textContent.startsWith("two blocks")));
   await page.evaluate(() => [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith("two blocks")).click());
   await shows("手辦｜Dino set｜two blocks");
@@ -261,7 +266,7 @@ test("a figure comes apart, and a click names the part in all its colours", { sk
   await page.click("[data-v=top]");
   const together = await names();
   assert.ok(together.has("｜左塊 · 第 1 盤") && together.has("｜右塊 · 第 2 盤"), [...together].join());
-  const shot = async () => { const { x, y, width, height } = await (await page.$("canvas")).boundingBox(); return page.screenshot({ encoding: "base64", clip: { x, y: y + 70, width, height: height - 270 } }); }; // only the model: the controls over it are not drawn the same every time
+  const shot = async () => { await frames(); const { x, y, width, height } = await (await page.$("canvas")).boundingBox(); return page.screenshot({ encoding: "base64", clip: { x, y: y + 70, width, height: height - 270 } }); }; // only the model: the controls over it are not drawn the same every time
   const before = await shot();
   await page.click("#apart");
   assert.equal(await pressed("#apart"), "true");
@@ -360,7 +365,7 @@ test("the model stays whole when its space gets narrow, and the title stays tidy
     const back = x.getImageData(image.width - 2, image.height - 2, 1, 1).data; let n = 0;
     for (const at of [1, image.width - 2]) { const d = x.getImageData(at, 0, 1, image.height).data; for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - back[0]) + Math.abs(d[i + 1] - back[1]) + Math.abs(d[i + 2] - back[2]) > 12) n++; }
     return n;
-  }, await (await page.$("canvas")).screenshot({ encoding: "base64" }));
+  }, await canvasOf());
   await page.evaluate(() => [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith("小恐龍")).click());
   await shows("手辦｜小恐龍");
   await page.evaluate(() => { document.querySelector("#info details").open = true; });
@@ -397,13 +402,13 @@ test("a model that should not be printed yet says so, and why", { skip }, async 
   assert.deepEqual(await badge(), []);
   const id = s.tasks("add", "Lid too thin", "--by=Tester", "--project=demo", "--model=lid", "--hold=lid.stl=Measure the box first").match(/task (\d+)/)[1];
   assert.match(s.tasks("list"), /還不能印 lid：Measure the box first/);
-  await page.click("#refresh");
+  await refresh();
   await shows("還不能印Measure the box first");
   assert.deepEqual(await badge(), [lid]);
   assert.equal(await page.evaluate(() => { const a = document.querySelector("#info .acts a").getBoundingClientRect(), p = document.querySelector("#info .hold").getBoundingClientRect(); return p.bottom <= a.top; }), true);
   s.tasks("log", id, "--by=Tester", "--type=change", "--text=measured", "--ready=lid");
   await until(() => !document.querySelector("#refresh").disabled);
-  await page.click("#refresh");
+  await refresh();
   await until(() => !document.querySelector("#info .hold") && !document.querySelector("#list").textContent.includes("還不能印"));
   // A finished task holds nothing back, even when it is opened again.
   const hold = async () => (await (await fetch(s.url + "/api/tasks")).json()).find((x) => x.id === Number(id)).hold;
@@ -421,7 +426,7 @@ test("sizes are filled in on the page, a few at a time", { skip }, async () => {
   const id = s.tasks("add", "Sizes", "--by=Tester", "--next=One at a time is fine", `--ask=${JSON.stringify(ask)}`).match(/task (\d+)/)[1];
   const held = s.tasks("add", "Lid", "--by=Tester", "--project=demo", "--model=lid", "--next=Measure first", "--text=long story", "--hold=lid=Too low").match(/task (\d+)/)[1];
   await until(() => !document.querySelector("#refresh").disabled);
-  await page.click("#refresh");
+  await refresh();
   await page.evaluate((id) => document.querySelector(`#list button[data-id="${id}"]`).click(), (await s.models()).models.find((m) => m.stem === "lid" && m.kind === "main").id);
   await shows("Too low");
   await page.setViewport({ width: 390, height: 844 });
@@ -458,10 +463,8 @@ test("sizes are filled in on the page, a few at a time", { skip }, async () => {
 test("a print that was taken away leaves the list", { skip }, async () => {
   const { rm } = await import("node:fs/promises"), base = "/versions/prints/" + "b".repeat(64);
   for (const [end, body] of [[".3mf", "x"], [".png", "x"], [".json", JSON.stringify({ name: "g.3mf", at: 1, label: "舊的手辦", colors: [] })]]) await s.put(base.slice(1) + end, body);
-  await nextScan();
   assert.ok((await s.models()).models.some((m) => m.label === "舊的手辦"));
   await rm(s.dir + base + ".json");
-  await nextScan();
   assert.ok(!(await s.models()).models.some((m) => m.label === "舊的手辦"));
 });
 test("double click on a part opens it", { skip }, async () => {
@@ -556,7 +559,7 @@ test("each model keeps its own preview colour", { skip }, async () => {
   const thumb = (name) => p.evaluate((n) => [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith(n)).style.getPropertyValue("--model"), name);
   const idOf = (name) => p.evaluate((n) => [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith(n)).dataset.id, name);
   const mid = async () => {
-    const png = await (await p.$("canvas")).screenshot({ encoding: "base64" });
+    const png = await canvasOf(p);
     return p.evaluate(async (b) => {
       const image = await createImageBitmap(await (await fetch("data:image/png;base64," + b).catch(() => ({ blob: () => new Blob([Uint8Array.from(atob(b), (c) => c.charCodeAt(0))]) }))).blob());
       const c = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }).getContext("2d");
@@ -651,7 +654,7 @@ test("an assembly keeps each part colour, including white, and follows the selec
     else await p.$eval("#colors input", (e, value) => { e.value = value; e.dispatchEvent(new Event("input")); }, hex);
   };
   const pixels = async () => {
-    const png = await (await p.$("canvas")).screenshot({ encoding: "base64" });
+    const png = await canvasOf(p);
     return p.evaluate(async (b) => {
       const image = await createImageBitmap(await (await fetch("data:image/png;base64," + b).catch(() => ({ blob: () => new Blob([Uint8Array.from(atob(b), (c) => c.charCodeAt(0))]) }))).blob());
       const c = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }).getContext("2d");
@@ -669,7 +672,7 @@ test("an assembly keeps each part colour, including white, and follows the selec
   const clickCanvas = async (fx, fy) => {
     const box = await (await p.$("canvas")).boundingBox();
     await p.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
-    await settle();
+    await settle(150, p);
   };
   await openNamed("base");
   await paint("#cf3f3a");
@@ -731,7 +734,7 @@ test("a fixed-colour figure ignores preview colours and keeps a dark thumbnail b
     await s.put(base + ".glb", Buffer.concat([word(0x46546c67, 2, 28 + json.length + bin.length, json.length, 0x4e4f534a), Buffer.from(json), word(bin.length, 0x4e4942), bin]));
     await s.put(base + ".3mf", "x");
     await s.put(base + ".json", JSON.stringify({ name: "f.3mf", at: 1, title: "手辦", figure: true, label: "小恐龍", source: "MakerWorld", colors: ["#ff0000"], steps: ["先印第 1 盤"] }));
-    await nextScan();
+    await s.models();
   }
   const p = await visit({ width: 1200, height: 800 });
   await p.evaluate(() => localStorage.setItem("color", "#2a2c2f"));
@@ -741,7 +744,7 @@ test("a fixed-colour figure ignores preview colours and keeps a dark thumbnail b
   await p.waitForFunction(() => document.querySelector("#info").textContent.includes("小恐龍") && !document.querySelector("#info").classList.contains("busy"));
   assert.equal(await p.$eval("#colorbtn", (b) => b.offsetParent === null), true);
   assert.equal(await p.$eval("#list button .thumb.own", (e) => getComputedStyle(e).backgroundColor), "rgb(27, 30, 34)");
-  const png = await (await p.$("canvas")).screenshot({ encoding: "base64" });
+  const png = await canvasOf(p);
   const corner = await p.evaluate(async (b) => {
     const image = await createImageBitmap(await (await fetch("data:image/png;base64," + b).catch(() => ({ blob: () => new Blob([Uint8Array.from(atob(b), (c) => c.charCodeAt(0))]) }))).blob());
     const c = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }).getContext("2d");
@@ -757,7 +760,7 @@ test("a fixed-colour figure ignores preview colours and keeps a dark thumbnail b
 });
 test("without a connection the button says so", { skip }, async () => {
   await s.stop();
-  await page.click("#refresh");
+  await refresh();
   await until(() => document.querySelector("#refresh").textContent === "更新失敗");
 });
 test("the page reported no errors", { skip }, () => assert.deepEqual(problems, []));

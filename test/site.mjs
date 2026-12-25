@@ -36,7 +36,9 @@ export async function site() {
   return { dir, url, put, stop, log,
     // The command the AIs use.
     tasks: (...args) => execFileSync(process.execPath, [path.join(import.meta.dirname, "..", "model-tasks.mjs"), ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, MODEL_TASKS_FILE: path.join(dir, "tasks.jsonl"), MODELS_PRINTLOG: path.join(dir, "printlog"), MODELS_MARKS: path.join(dir, "marks") } }),
-    models: async () => (await fetch(url + "/api/models")).json(),
+    // From the files as they are at this moment. The page gets the same for the next 3 seconds. Without ?now the answer may come from
+    // a scan that began before the last file was written, such as the first one, which waits for OpenSCAD.
+    models: async () => (await fetch(url + "/api/models?now")).json(),
     async close() { await stop(); await rm(dir, { recursive: true, force: true }); } };
 }
 export const block = `tall = 10; // the height
@@ -55,8 +57,6 @@ if (part == "lid") lid_print();
 else if (part == "base") base();
 else { base(); translate([0, 0, ${height} + (part == "exploded" ? 20 : 0)]) lid(); ${more} }
 `;
-// The server looks at the folders at most once every 3 seconds.
-export const nextScan = () => new Promise((r) => setTimeout(r, 3100));
 // A .3mf (a zip with nothing compressed). `claim` changes the sizes it says it has.
 export function zip(files, claim = {}) {
   const bodies = [], list = [];

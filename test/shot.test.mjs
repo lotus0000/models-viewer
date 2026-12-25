@@ -8,7 +8,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { inflateSync } from "node:zlib";
 import { Problem, similar, takePictures } from "../shot.mjs";
-import { box, nextScan, site } from "./site.mjs";
+import { box, site } from "./site.mjs";
 
 const chrome = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const skip = !existsSync(chrome) && "Chrome is not installed";
@@ -55,10 +55,8 @@ before(async () => {
   await s.put("projects/demo/swap.stl", box(20, 20, 10));
   await s.put(`versions/prints/${"a".repeat(64)}.glb`, figure());
   await s.put(`versions/prints/${"a".repeat(64)}.json`, JSON.stringify({ name: "x.3mf", at: 1, title: "手辦", figure: true, series: "Robot", label: "whole", colors: ["#ff0000"] }));
-  await nextScan();
   await s.models();
   await s.put("projects/demo/changing.stl", box(20, 20, 14), 30);
-  await nextScan();
   await s.models();
 });
 after(() => s?.close());
@@ -138,6 +136,15 @@ test("pictures", { skip, concurrency: 4 }, async (t) => {
       assert.deepEqual([plain.size.map(Math.round), plain.openEdges, plain.parts.map((p) => p.name), Math.round(plain.volume)], [[40, 10, 10], 0, ["body", "arm"], 4000]);
       assert.ok(await wide(plain) > 3 && await wide(bent) < 1.5 && await wide(apart) > await wide(plain));
       await refused(shoot("Robot whole", { pose: "flying" }), /no pose "flying"\. Poses: bent/);
+    }),
+    t.test("a hidden Chrome makes no copy of itself that could get in the way of the next one", async () => {
+      const mains = () => execFileSync("ps", ["-axo", "command"], { encoding: "utf8", maxBuffer: 1e8 }).split("\n").filter((l) => /--user-data-dir=\S*model-shot-work/.test(l) && !l.includes("--type="));
+      let found = [], done = false;
+      const taking = shoot("hollow").finally(() => { done = true; });
+      while (!found.length && !done) { found = mains(); await new Promise((r) => setTimeout(r, 30)); }
+      await taking;
+      assert.ok(found.length);
+      for (const l of found) assert.match(l, /--disable-features=\S*MacAppCodeSignClone/);
     }),
     t.test("against the version before", async () => {
       const r = await shoot("changing", { compare: true, views: ["front"] });

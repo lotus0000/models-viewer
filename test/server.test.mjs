@@ -4,7 +4,7 @@ import { rm, readdir } from "node:fs/promises";
 import { get } from "node:http";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { block, box, design, nextScan, site, sliced } from "./site.mjs";
+import { block, box, design, site, sliced } from "./site.mjs";
 import { pack } from "../mesh.mjs";
 import { volume } from "../tune.mjs";
 
@@ -25,7 +25,7 @@ test("the page points at files by content, and they may be kept for good", async
 });
 test("folders named in the settings are left out, wherever they are", async () => {
   for (const f of ["left out/a.stl", "demo/left out/deep/b.stl", "left out too/c.stl"]) await s.put(`projects/${f}`, box(5, 5, 5));
-  const { models } = await (await fetch(s.url + "/api/models?now")).json();
+  const { models } = await s.models();
   assert.deepEqual(["a", "b", "c"].filter((n) => models.some((m) => m.stem === n)), ["c"]);
   await rm(`${s.dir}/projects/left out too`, { recursive: true });
 });
@@ -63,25 +63,21 @@ test("assembly places follow the design file", async () => {
   assert.deepEqual([0, 1, 2].map((r) => at[r] + p.reduce((n, v, k) => n + rot[r * 3 + k] * v, 0)), [0, 0, 5]);
   assert.deepEqual(apart, [0, 0, 20]);
 
-  await nextScan();
   await s.put("projects/demo/design.scad", design(9), 30);
   const moved = (await lid()).parts.lid[0].at;
   assert.equal(moved[2] - at[2], 4);
 
-  await nextScan();
   await s.put("projects/demo/design.scad", "this is not a design", 20);
   l = await lid();
   assert.match(l.problem, /上次的位置/);
   assert.deepEqual(l.parts.lid[0].at, moved);
   assert.equal((await raw("/api/models")).status, 200);
 
-  await nextScan();
   await s.put("projects/demo/design.scad", design(5), 10);
   assert.equal((await lid()).problem, undefined);
 });
 test("a changed model gets a new version and the old one stays available", async () => {
   const old = await base();
-  await nextScan();
   await s.put("projects/demo/base.stl", box(40, 30, 6), 15);
   const now = await base();
   assert.notEqual(now.v, old.v);
@@ -161,7 +157,6 @@ test("marks are saved with their pictures as a task the AIs can read", async () 
 test("one broken sliced file does not hide the prints after it", async () => {
   for (const [sha, label] of [["1", "first"], ["2", "second"]]) for (const [end, body] of [[".3mf", "x"], [".png", "x"], [".json", JSON.stringify({ name: "g.3mf", at: 1, label, colors: [] })], [".gcode.3mf", label === "first" ? "broken" : sliced()]])
     await s.put(`versions/prints/${sha.repeat(64)}${end}`, body);
-  await nextScan();
   const found = (await s.models()).models.filter((m) => /^(first|second)$/.test(m.label)).sort((a, b) => (a.label < b.label ? -1 : 1));
   assert.deepEqual(found.map((m) => [m.label, m.slices.map((x) => x.seconds)]), [["first", []], ["second", [3600]]]);
 });
@@ -199,7 +194,6 @@ test("sizes can be tried without changing the project", async () => {
   assert.deepEqual([...new Set(many.map((r) => r.status))].sort(), [200, 429]);
   assert.equal((await raw(url("tall=11&hole=0"))).status, 200);
   assert.deepEqual(await readdir(s.dir + "/projects/demo"), before);
-  await nextScan();
   await s.put("projects/demo/block.scad", block.replace("tall = 10", "tall = 14"), 20);
   const now = await get();
   assert.equal(now.tune.controls[0].value, 14);

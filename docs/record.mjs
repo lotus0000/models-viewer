@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import puppeteer from "puppeteer-core";
+import { CHROME_ARGS } from "../shot.mjs";
 
 const HERE = import.meta.dirname, REPO = path.join(HERE, ".."), OUT = path.join(HERE, "images");
 const CHROME = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -35,7 +36,7 @@ try {
   await rm(path.join(data, "marks"), { recursive: true });
   await (await fetch(url + "/api/models")).json(); // keeps the first version, to compare with
 
-  browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader", "--hide-scrollbars", "--force-color-profile=srgb"] });
+  browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader", "--hide-scrollbars", "--force-color-profile=srgb", ...CHROME_ARGS] });
   const visit = async (scene, width = WIDTH, height = HEIGHT) => {
     const page = await browser.newPage();
     await page.setViewport({ width, height, deviceScaleFactor: 2 });

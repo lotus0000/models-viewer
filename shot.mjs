@@ -17,6 +17,10 @@ const ENGLISH = {
   "--at 這一點不在表面上，在模型{side}，離最近的表面 {n} mm": "the spot is not on the surface: it is {side} the model, {n} mm from the nearest surface", 裡面: "inside", 外面: "outside",
   "{what}：這個範圍裡沒有東西": "{what}: nothing is in this area", "剖面 {cut}，從 {view} 看": "section {cut}, seen from {view}", "{view}，以標記點為中心": "{view}, centred on the spot", 以標記點為中心: "centred on the spot",
 };
+/** For every Chrome that is started here. A running Chrome keeps a second copy of itself in a temporary folder on a Mac, with the
+ *  same program file. macOS can take that for the program of a Chrome that is just starting, and refuse to start it when the copy
+ *  is only half there: "Target closed". So the hidden ones make no copy. Linux on GitHub does not allow Chrome's sandbox. */
+export const CHROME_ARGS = ["--disable-features=MacAppCodeSignClone", ...(process.env.CI && process.platform === "linux" ? ["--no-sandbox"] : [])];
 /** Chrome or Chromium: the one CHROME names, or where it is usually installed. */
 export function findChrome(env = process.env) {
   if (env.CHROME) return env.CHROME;
@@ -97,7 +101,7 @@ export async function takePictures({ model, views = [], cuts = [], at, radius, a
   const stopped = AbortSignal.any([AbortSignal.timeout(180000), ...(signal ? [signal] : [])]);
   const aborted = new Promise((_, no) => stopped.addEventListener("abort", () => no(signal?.aborted ? signal.reason : new Problem("gave up after 3 minutes")), { once: true }));
   const job = async () => {
-    const launched = () => (goOn(), browser = puppeteer.launch({ executablePath: chrome, headless: true, pipe: true, userDataDir: path.join(work, "profile"), args: process.env.CI && process.platform === "linux" ? ["--no-sandbox"] : [], handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false }));
+    const launched = () => (goOn(), browser = puppeteer.launch({ executablePath: chrome, headless: true, pipe: true, userDataDir: path.join(work, "profile"), args: CHROME_ARGS, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false }));
     let hit, names = {};
     if (isFile) {
       launched().catch(() => {}); // both take a moment, so start them together
