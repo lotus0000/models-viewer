@@ -1,6 +1,6 @@
-// Pictures of a model for an AI. `model-tasks shot` runs this file; other programs can import takePictures.
+// Pictures of a model for an AI. `model-tasks shot` and the MCP server use it.
 // The page draws them, in a hidden Chrome with a profile of its own that is thrown away afterwards.
-import { constants, existsSync, realpathSync } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -131,13 +131,13 @@ export async function takePictures({ model, views = [], cuts = [], at, radius, a
   }
 }
 
-// The command. model-tasks.py has checked and packed the options.
-if (process.argv[1] && import.meta.filename === realpathSync(process.argv[1])) {
+/** `model-tasks shot`: takes the pictures, prints the facts and ends the program. */
+export async function shotCommand(options) {
   const stop = new AbortController();
   for (const [name, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) process.on(name, () => { process.exitCode = code; stop.abort(new Problem("stopped")); });
   const n = (x, digits = 2) => String(Number(x.toFixed(digits)) || 0);
   try {
-    const r = await takePictures({ ...JSON.parse(process.argv[2]), signal: stop.signal });
+    const r = await takePictures({ ...options, signal: stop.signal });
     console.log(`${r.name}（${r.where}）`);
     for (const o of r.others) console.log(`   同名的還有 ${o.id}：${o.where}`);
     console.log(`大小 ${r.size.map((x) => n(x)).join(" × ")} mm（${["X", "Y", "Z"].map((a, k) => `${a} ${n(r.low[k])}~${n(r.high[k])}`).join("，")}）`);

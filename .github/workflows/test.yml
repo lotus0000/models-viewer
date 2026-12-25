@@ -30,9 +30,6 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.14"
       - run: npm ci
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y openscad
@@ -40,6 +37,6 @@ jobs:
         run: brew install --cask openscad@snapshot && sudo xattr -dr com.apple.quarantine /Applications/OpenSCAD*.app
       - if: runner.os != 'Windows'
         run: npm test
-      # The other tests save tasks with model-tasks.py, whose file lock does not exist on Windows.
+      # The other tests start the page in a way that was never tried on Windows.
       - if: runner.os == 'Windows'
         run: node --test test/unit.test.mjs test/cli.test.mjs

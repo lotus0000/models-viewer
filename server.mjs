@@ -12,6 +12,7 @@ import { promisify } from "node:util";
 import { brotliCompress, brotliDecompress, constants, gunzip as gunzipCallback, gzip as gzipCallback } from "node:zlib";
 import { readLayout } from "./layouts.mjs";
 import { pack, wholeStl } from "./mesh.mjs";
+import { OWNER, places, readPrints as readLog, readTasks, RESULTS, STATUSES, writeMarks, writePrints, writeTask } from "./tasks.mjs";
 import { makeTuned, readTune, readValues, Refused } from "./tune.mjs";
 import { unzip } from "./zip.mjs";
 
@@ -22,13 +23,12 @@ const PORT = Number(process.env.MODELS_PORT || 8795);
 const TIGHT = process.env.MODELS_QUICK ? 1 : 11; // how hard to compress what is kept; a private copy is used only once
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), "public");
 const NAMES = process.env.MODELS_NAMES || path.join(PUBLIC, "..", "names.json");
-const TASKS = process.env.MODEL_TASKS_FILE || path.join(PUBLIC, "..", "tasks.jsonl"); // written by model-tasks.py
+const RECORDS = places(process.env, path.join(PUBLIC, "..")), { printlog: PRINTLOG, marks: MARKS } = RECORDS; // tasks, marks and print records
 // depth: 1 = <root>/<project>/..., 2 = <root>/<project>/<worktree>/...
-const { roots: ROOTS, hosts, python = "/opt/homebrew/bin/python3.14", openscad = "/opt/homebrew/bin/openscad", lumina: LUMINA, quick: QUICK } = JSON.parse(await readFile(process.env.MODELS_CONFIG || path.join(PUBLIC, "..", "config.json"), "utf8"));
+const { roots: ROOTS, hosts, openscad = "/opt/homebrew/bin/openscad", lumina: LUMINA, quick: QUICK } = JSON.parse(await readFile(process.env.MODELS_CONFIG || path.join(PUBLIC, "..", "config.json"), "utf8"));
 // QUICK is set when cli.mjs started the server for someone's own folders: the page then follows the browser's language,
-// big folders open sooner, and programs that are not installed (python, openscad or slicer is null) are named on the page.
+// big folders open sooner, and programs that are not installed (openscad or slicer is null) are named on the page.
 const ABSENT = QUICK && {
-  ...(python === null && { python: process.platform === "win32" ? "在 Windows 上還不能儲存任務和標記" : "要儲存任務和標記，請安裝 Python 3.12 以上，再重新啟動" }),
   ...(openscad === null && { openscad: "要在這裡調整尺寸，請安裝 OpenSCAD（openscad.org），再重新啟動" }),
   ...(QUICK.slicer === null && { slicer: "要切片，請安裝 Bambu Studio" }),
 };
@@ -36,7 +36,6 @@ const SKIP = new Set(["archive", "node_modules", "venv", "__pycache__", "site-pa
 if (QUICK) SKIP.delete("archive");
 const HOSTS = new Set([...hosts, `127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 const ORIGINS = new Set([...hosts.map((h) => `https://${h}`), `http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
-const STATUSES = new Set(["todo", "doing", "review", "done"]);
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8" };
 
 async function walk(dir, out) {
@@ -430,37 +429,27 @@ async function readBody(req, limit = 20000) {
   return JSON.parse(body);
 }
 // What came out of the printer: result, note and photos, written on the page by the owner.
-// model-tasks.py reads the same file, so the AIs can see it.
-const PRINTLOG = process.env.MODELS_PRINTLOG || path.join(PUBLIC, "..", "printlog");
-const printlog = JSON.parse(await readFile(path.join(PRINTLOG, "log.json"), "utf8").catch((e) => { if (e.code === "ENOENT") return "{}"; throw e; }));
+const printlog = readLog(RECORDS);
 // Which plates of a figure are printed: { sha: { plate number: when } }.
-const platesDone = JSON.parse(await readFile(path.join(PRINTLOG, "plates.json"), "utf8").catch((e) => { if (e.code === "ENOENT") return "{}"; throw e; }));
+const platesDone = readLog(RECORDS, "plates.json");
 const platesOf = (hit) => hit.info.plates?.map((p, i) => ({ ...p, done: platesDone[hit.sha]?.[i + 1] }));
 async function markPlate(hit, body) {
   if (!Number.isInteger(body.plate) || !hit.info.plates?.[body.plate - 1] || typeof body.done !== "boolean") return "沒有這一盤";
   const mine = (platesDone[hit.sha] ||= {});
   if (body.done) mine[body.plate] ||= Date.now(); else delete mine[body.plate];
-  await saveLog("plates.json", platesDone);
+  writePrints(RECORDS, "plates.json", platesDone);
   return { plates: platesOf(hit) };
 }
-const RESULTS = new Set(["good", "adjust", "failed"]);
 const logKey = (hit) => hit.info.key || `${hit.info.title}/${hit.info.id}`;
 const logOf = (hit) => (Object.hasOwn(printlog, logKey(hit)) ? printlog[logKey(hit)] : []);
 const versionOf = (hit) => (hit.sha || hit.info.hash).slice(0, 32);
-let saving = Promise.resolve();
-const saveLog = (name = "log.json", data = printlog) => (saving = saving.catch(() => {}).then(async () => {
-  const file = path.join(PRINTLOG, name);
-  await mkdir(PRINTLOG, { recursive: true });
-  await writeFile(file + ".new", JSON.stringify(data, null, 1));
-  await rename(file + ".new", file);
-}));
 function jpegs(given) {
   const photos = given.map((p) => Buffer.from(String(p), "base64"));
   return photos.some((p) => p.length < 100 || p.readUIntBE(0, 3) !== 0xffd8ff) ? null : photos;
 }
 async function addPrint(hit, body) {
   const text = String(body.text ?? "").trim().slice(0, 4000), given = Array.isArray(body.photos) ? body.photos : [];
-  if (!RESULTS.has(body.result)) return "請選結果";
+  if (!Object.hasOwn(RESULTS, body.result)) return "請選結果";
   if (given.length > 4) return "一次最多 4 張照片";
   const photos = jpegs(given);
   if (!photos) return "照片格式不正確";
@@ -468,36 +457,20 @@ async function addPrint(hit, body) {
   await mkdir(PRINTLOG, { recursive: true });
   await Promise.all(photos.map((p, i) => writeFile(path.join(PRINTLOG, names[i] + ".jpg"), p)));
   printlog[logKey(hit)] = [...logOf(hit), { id: randomBytes(8).toString("hex"), at: Date.now(), result: body.result, text, v: versionOf(hit), photos: names }];
-  await saveLog();
+  writePrints(RECORDS, "log.json", printlog);
   return null;
 }
 async function removePrint(hit, id) {
   const entry = logOf(hit).find((e) => e.id === id);
   if (!entry) return "找不到這筆紀錄，可能已刪除";
   printlog[logKey(hit)] = logOf(hit).filter((e) => e !== entry);
-  await saveLog();
+  writePrints(RECORDS, "log.json", printlog);
   await Promise.all(entry.photos.map((p) => unlink(path.join(PRINTLOG, p + ".jpg")).catch(() => {})));
   return null;
 }
-// The task list. model-tasks.py reads the same lines the same way.
-async function readTasks() {
-  const text = await readFile(TASKS, "utf8").catch((e) => { if (e.code === "ENOENT") return ""; throw e; });
-  const tasks = new Map(), filled = (o) => Object.fromEntries(Object.entries(o).filter(([, x]) => x !== ""));
-  for (const line of text.split("\n")) {
-    let e; try { e = JSON.parse(line); } catch { continue; }
-    const t = tasks.get(e.task) || { id: e.task, title: "", project: "", models: [], status: "todo", hold: {}, next: "", ask: [], answers: {}, log: [] };
-    if (e.status && e.status !== t.status) t.next = "";
-    for (const k of ["title", "project", "models", "status", "next", "ask"]) if (e[k]) t[k] = e[k];
-    t.hold = t.status === "done" ? {} : filled({ ...t.hold, ...e.hold });
-    t.answers = filled({ ...t.answers, ...e.answers });
-    t.log.push({ by: e.by, type: e.type, at: e.at, text: e.text, status: e.status, marks: e.marks, own: e.by === "主人" && !e.answers });
-    tasks.set(e.task, t);
-  }
-  return tasks;
-}
 // Sizes the owner measured. An empty one takes an earlier answer back.
-async function readAnswers(id, given) {
-  const { ask = [], answers = {} } = (await readTasks()).get(Number(id)) || {}, kept = {}, lines = [];
+function readAnswers(id, given) {
+  const { ask = [], answers = {} } = readTasks(RECORDS).get(id) || {}, kept = {}, lines = [];
   for (const a of ask) {
     if (!Object.hasOwn(given, a.id)) continue;
     let x = String(given[a.id] ?? "").trim().replace(",", ".");
@@ -511,33 +484,21 @@ async function readAnswers(id, given) {
   }
   return lines.length ? { kept, text: lines.join("\n") } : "沒有新的尺寸";
 }
-// Task changes from the page. Goes through model-tasks.py so its file lock covers the AIs too.
-async function writeTask(id, body, marks) {
-  const found = id && body.answers && typeof body.answers === "object" ? await readAnswers(id, body.answers) : null;
+// Task changes from the page.
+function changeTask(number, body, marks) {
+  const id = number && Number(number), found = id && body.answers && typeof body.answers === "object" ? readAnswers(id, body.answers) : null;
   if (typeof found === "string") return found;
   const text = found ? found.text : String(body.text ?? "").trim().slice(0, 4000);
-  const args = [path.join(PUBLIC, "..", "model-tasks.py")];
   if (id) {
-    if (body.status && !STATUSES.has(body.status)) return "狀態不正確";
+    if (body.status && !STATUSES.includes(body.status)) return "狀態不正確";
     if (!text && !body.status) return "請輸入內容";
-    args.push("log", id, "--type=note", `--text=${text}`);
-    if (body.status) args.push(`--status=${body.status}`);
-    if (found) args.push(`--answers=${JSON.stringify(found.kept)}`);
-  } else {
-    const title = String(body.title ?? "").trim().slice(0, 200);
-    if (!title) return "請輸入標題";
-    args.push("add", `--text=${text}`, `--project=${String(body.project ?? "").slice(0, 100)}`);
-    for (const m of [body.model ?? []].flat()) if (m) args.push(`--model=${String(m).slice(0, 200)}`);
-    if (marks) args.push(`--marks=${marks}`);
-    args.push("--by=主人", "--", title);
+    return { task: writeTask(RECORDS, { id, by: OWNER, type: "note", text, status: body.status || undefined, answers: found?.kept }).id };
   }
-  if (id) args.push("--by=主人");
-  if (!python) return ABSENT.python;
-  const { stdout } = await run(python, args, { timeout: 10000 });
-  return { task: Number(stdout.match(/task (\d+)/)?.[1]) };
+  const title = String(body.title ?? "").trim().slice(0, 200);
+  if (!title) return "請輸入標題";
+  return { task: writeTask(RECORDS, { title, by: OWNER, text, project: String(body.project ?? "").slice(0, 100), models: [body.model ?? []].flat().filter(Boolean).map((m) => String(m).slice(0, 200)), marks }).id };
 }
 // Marks drawn on a model: one file with the places, a picture for each view, and a task that points at them.
-const MARKS = process.env.MODELS_MARKS || path.join(PUBLIC, "..", "marks");
 async function addMarks(body) {
   const text = String(body.text ?? "").trim().slice(0, 4000), given = Array.isArray(body.marks) ? body.marks : [], shots = Array.isArray(body.shots) ? body.shots : [];
   if (!text) return "請寫一句要做什麼";
@@ -561,17 +522,8 @@ async function addMarks(body) {
     marks.push({ id: m.id, part: hit.info.stem || hit.info.label, file: hit.info.file, v: m.v, piece: m.piece, at: m.at, normal: m.normal, thick: m.thick, inside: Boolean(m.inside), line: m.line || null, shot: m.shot,
       view: { eye: v.eye, target: v.target, aspect: v.aspect, apart: Boolean(v.apart), ...(v.pose && { pose: String(v.pose).slice(0, 40) }), ...(v.own && { own: { turned: v.own.turned || {}, ...(v.own.body && { body: v.own.body }) } }), cut: c ? { axis: c.axis, at: c.at, flip: Boolean(c.flip) } : null } });
   }
-  const id = randomBytes(8).toString("hex"), files = photos.map((_, i) => `${id}-${i + 1}.jpg`), [first] = text.split("\n");
-  await mkdir(MARKS, { recursive: true });
-  try {
-    await Promise.all(photos.map((p, i) => writeFile(path.join(MARKS, files[i]), p)));
-    await writeFile(path.join(MARKS, id + ".json"), JSON.stringify({ open: /^[\w-]{1,64}$/.test(body.open) ? body.open : marks[0].id, text, shots: files, marks }));
-    const title = first.length > 60 ? first.slice(0, 60) + "…" : first;
-    return await writeTask(null, { title, text: title === text ? "" : text, project, model: [...models] }, id);
-  } catch (e) {
-    await Promise.all([...files, id + ".json"].map((f) => unlink(path.join(MARKS, f)).catch(() => {})));
-    throw e;
-  }
+  const id = randomBytes(8).toString("hex"), [first] = text.split("\n"), title = first.length > 60 ? first.slice(0, 60) + "…" : first;
+  return writeMarks(RECORDS, id, { open: /^[\w-]{1,64}$/.test(body.open) ? body.open : marks[0].id, text, marks, photos }, () => changeTask(null, { title, text: title === text ? "" : text, project, model: [...models] }, id));
 }
 
 export const server = http.createServer(async (req, res) => {
@@ -595,7 +547,7 @@ export const server = http.createServer(async (req, res) => {
       if (!body || typeof body !== "object") return send(400, "text/plain; charset=utf-8", "內容格式不正確");
       const hit = print && (index.get(print[1]) || pictures.get(print[1]));
       if (print && !hit) return send(404, "text/plain; charset=utf-8", "找不到這個模型，請重新整理");
-      const result = await (mark ? addMarks(body) : write ? writeTask(write[1], body) : print[3] ? markPlate(hit, body) : print[2] ? removePrint(hit, print[2]) : addPrint(hit, body));
+      const result = await (mark ? addMarks(body) : write ? changeTask(write[1], body) : print[3] ? markPlate(hit, body) : print[2] ? removePrint(hit, print[2]) : addPrint(hit, body));
       return typeof result === "string" ? send(400, "text/plain; charset=utf-8", result) : send(200, "application/json", JSON.stringify(result || {}));
     }
     if (req.method !== "GET" && req.method !== "HEAD") return send(405, "text/plain", "not allowed");
@@ -614,7 +566,7 @@ export const server = http.createServer(async (req, res) => {
       return createReadStream(file).on("error", () => res.destroy()).pipe(res);
     }
     if (url.pathname === "/api/tasks") {
-      const body = JSON.stringify([...(await readTasks()).values()]);
+      const body = JSON.stringify([...readTasks(RECORDS).values()].map((x) => ({ ...x, log: x.log.map(({ by, type, at, text, status, marks, answers }) => ({ by, type, at, text, status, marks, own: by === OWNER && !answers })) })));
       return await sendCached(req, res, "application/json", "tasks", body, async () => body);
     }
     const m = url.pathname.match(/^\/api\/model\/([0-9a-f]{16})$/);

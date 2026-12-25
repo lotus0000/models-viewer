@@ -1,6 +1,6 @@
 // Makes the pictures in the README from the example project: node docs/record.mjs
-// Needs Chrome, OpenSCAD, Python 3.12+ and ffmpeg. Captions and the pointer are drawn here, not by the page.
-// Everything on the pictures is real: the marks are made on the page, the text is what model-tasks.py prints,
+// Needs Chrome, OpenSCAD and ffmpeg. Captions and the pointer are drawn here, not by the page.
+// Everything on the pictures is real: the marks are made on the page, the text is what model-tasks.mjs prints,
 // and the slot is widened in the design file, the way an agent does it.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -10,7 +10,7 @@ import puppeteer from "puppeteer-core";
 
 const HERE = import.meta.dirname, REPO = path.join(HERE, ".."), OUT = path.join(HERE, "images");
 const CHROME = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const PYTHON = process.env.MODELS_PYTHON || "python3.14", OPENSCAD = process.env.MODELS_OPENSCAD || "openscad";
+const OPENSCAD = process.env.MODELS_OPENSCAD || "openscad";
 const WIDTH = 900, HEIGHT = 600, BAR = 54, SAYS = "The cable slot is too narrow for my plug. It needs 12 mm.";
 const home = await mkdtemp(path.join(tmpdir(), "models-viewer-record-")), frames = [];
 await mkdir(OUT, { recursive: true });
@@ -107,12 +107,12 @@ try {
   await page.close();
 
   // 2. What the agent reads. Only the line with the place is shown; the rest of the output is in Chinese.
-  const said = execFileSync(PYTHON, [path.join(REPO, "model-tasks.py"), "show", "1"], { encoding: "utf8", env: { ...process.env, MODEL_TASKS_FILE: path.join(data, "tasks.jsonl"), MODELS_MARKS: path.join(data, "marks"), MODELS_PRINTLOG: path.join(data, "printlog") } });
+  const said = execFileSync(process.execPath, [path.join(REPO, "model-tasks.mjs"), "show", "1"], { encoding: "utf8", env: { ...process.env, MODEL_TASKS_FILE: path.join(data, "tasks.jsonl"), MODELS_MARKS: path.join(data, "marks"), MODELS_PRINTLOG: path.join(data, "printlog") } });
   console.log(said);
   const place = said.split("\n").find((l) => /^\s+1\. back /.test(l)).trim();
   const shot = (await readdir(path.join(data, "marks"))).find((f) => f.endsWith(".jpg"));
   page = await visit("");
-  await page.setContent(`<body style="margin:0;height:100dvh;box-sizing:border-box;padding:26px 30px;background:#14171b;color:#e8ecf0;font:18px/1.6 ui-monospace,Menlo,monospace"><div><span style="color:#8fd0a4">agent $</span> model-tasks.py show 1</div><div id="said" style="visibility:hidden"><div style="color:#7c8792">…</div><div id="place" style="color:#ffd479;overflow-wrap:anywhere"></div><div style="color:#7c8792">…</div><img style="display:block;margin-top:14px;height:335px;border-radius:8px" src="data:image/jpeg;base64,${(await readFile(path.join(data, "marks", shot))).toString("base64")}"></div></body>`);
+  await page.setContent(`<body style="margin:0;height:100dvh;box-sizing:border-box;padding:26px 30px;background:#14171b;color:#e8ecf0;font:18px/1.6 ui-monospace,Menlo,monospace"><div><span style="color:#8fd0a4">agent $</span> model-tasks.mjs show 1</div><div id="said" style="visibility:hidden"><div style="color:#7c8792">…</div><div id="place" style="color:#ffd479;overflow-wrap:anywhere"></div><div style="color:#7c8792">…</div><img style="display:block;margin-top:14px;height:335px;border-radius:8px" src="data:image/jpeg;base64,${(await readFile(path.join(data, "marks", shot))).toString("base64")}"></div></body>`);
   await page.$eval("#place", (e, words) => { e.textContent = words; }, place);
   await dress(page);
   await caption(page, 2, "Your AI agent gets the exact place, in mm, and a picture");

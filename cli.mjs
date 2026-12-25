@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // models-viewer in one command: shows the STL files in a folder, without a config file.
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, realpathSync, rmSync, statSync } from "node:fs";
 import { cp, mkdir, opendir, readFile, readdir, utimes, writeFile } from "node:fs/promises";
@@ -22,7 +22,8 @@ const HELP = `models-viewer: look at the STL files in a folder, in your browser.
 
 Your model files are only read. Stop with Ctrl-C.`;
 const stop = (why) => { console.error(why); process.exit(1); };
-if (Number(process.versions.node.split(".")[0]) < 22) stop(`models-viewer needs Node.js 22 or later; this is ${process.version}. See https://nodejs.org`);
+const [major, minor] = process.versions.node.split(".").map(Number);
+if (major < 22 || (major === 22 && minor < 13)) stop(`models-viewer needs Node.js 22.13 or later; this is ${process.version}. See https://nodejs.org`);
 
 let options, folders;
 try {
@@ -86,13 +87,13 @@ async function start() {
   for (const f of ["names.json", "tune.json", "layouts/layouts.json"]) await writeFile(path.join(data, f), "[]\n", { flag: "wx" }).catch((e) => { if (e.code !== "EEXIST") throw e; });
   await cp(path.join(HERE, "layouts", "marker.scad"), path.join(data, "layouts", "marker.scad"));
 
-  const tools = { python: findPython(), openscad: findOpenscad(), slicer: findSlicer() };
+  const tools = { openscad: findOpenscad(), slicer: findSlicer() };
   const port = options.port ? Number(options.port) : await free(8795) || await free(0);
   if (options.port && !(await free(port))) stop(`Port ${port} is taken. Leave out --port to use a free one.`);
   const url = `http://127.0.0.1:${port}`, id = createHash("sha256").update(`${process.pid} ${Date.now()} ${data}`).digest("hex");
   await writeFile(path.join(data, "config.json"), JSON.stringify({
     roots: folders.map((dir) => ({ label: path.basename(dir), name: path.basename(dir) || "models", dir, depth: 1 })), hosts: [],
-    python: tools.python, openscad: tools.openscad, ...(tools.slicer && MAC && { bambuStudio: tools.slicer }), quick: { id, slicer: tools.slicer },
+    openscad: tools.openscad, ...(tools.slicer && MAC && { bambuStudio: tools.slicer }), quick: { id, slicer: tools.slicer },
   }, null, 1));
   Object.assign(process.env, { MODELS_PORT: port, MODELS_CONFIG: path.join(data, "config.json"), MODELS_NAMES: path.join(data, "names.json"), MODELS_TUNE: path.join(data, "tune.json"), MODELS_LAYOUTS: path.join(data, "layouts"),
     MODELS_VERSIONS: path.join(data, "versions"), MODELS_PRINTLOG: path.join(data, "printlog"), MODELS_MARKS: path.join(data, "marks"), MODEL_TASKS_FILE: path.join(data, "tasks.jsonl") });
@@ -110,7 +111,6 @@ async function start() {
            tasks, marks, versions and print records${options.demo ? "; delete this folder to start the example afresh" : ""}
 `);
   const absent = [
-    !tools.python && (WINDOWS ? "Saving tasks and marks does not work on Windows yet. Everything else does." : "Python 3.12 or later: needed to save tasks and marks. https://www.python.org"),
     !tools.openscad && "OpenSCAD: needed to change sizes on the page and to follow assemblies in a design. https://openscad.org",
     !tools.slicer && "Bambu Studio: needed to slice models. https://bambulab.com/download/studio",
   ].filter(Boolean);
@@ -151,15 +151,6 @@ function findOpenscad() {
 }
 function findSlicer() {
   return MAC ? firstOf(...apps("BambuStudio.app")) : WINDOWS ? firstOf(...apps("Bambu Studio\\bambu-studio.exe")) : onPath("bambu-studio", "BambuStudio");
-}
-function findPython() {
-  if (WINDOWS) return null; // model-tasks.py locks its file in a way Windows does not have
-  for (const name of ["python3.14", "python3.13", "python3.12", "python3", "python"]) {
-    const f = onPath(name);
-    // On a Mac /usr/bin/python3 is too old, and asks to install Apple's tools when they are missing.
-    if (f && !(MAC && f.startsWith("/usr/bin/")) && spawnSync(f, ["-c", "import sys, fcntl; sys.exit(sys.version_info < (3, 12))"], { timeout: 10000 }).status === 0) return f;
-  }
-  return null;
 }
 // The port if nobody uses it (0: any free one), or null.
 function free(port) {

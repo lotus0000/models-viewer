@@ -110,17 +110,16 @@ test("no STL files, no such folder and wrong options are explained", async () =>
   await says(["--port=abc"], /--port needs/);
   assert.match((await start(["--help"])).out, /--demo/);
 });
-test("without Python and OpenSCAD the page works and says what is missing", async () => {
+test("without OpenSCAD and Bambu Studio the page works and says what is missing", async () => {
   const s = await start(["--demo"], { own: path.join(dir, "home4") }), { models: list, layouts, absent } = await models(s);
-  assert.match(s.out, /(?:Python|on Windows)[^]*OpenSCAD[^]*Bambu Studio/);
-  assert.deepEqual(Object.keys(absent), ["python", "openscad", "slicer"]);
+  assert.match(s.out, /OpenSCAD[^]*Bambu Studio/);
+  assert.deepEqual(Object.keys(absent), ["openscad", "slicer"]);
   assert.equal(layouts[0].parts.back.length, 1); // the places that came with the example
   assert.match(layouts[0].problem, /OpenSCAD/);
   const back = list.find((m) => m.stem === "back");
   assert.deepEqual([back.tune.controls, back.tune.note], [[], absent.openscad]);
-  const r = await post(s, "/api/tasks", { title: "wider" });
-  assert.deepEqual([r.status, await r.text()], [400, absent.python]);
-  assert.equal((await (await fetch(s.url + "/api/tasks")).json()).length, 1);
+  assert.equal((await post(s, "/api/tasks", { title: "wider" })).status, 200); // tasks need nothing else installed
+  assert.equal((await (await fetch(s.url + "/api/tasks")).json()).length, 2);
 });
 test("the example has an assembly, sizes to change, an older version and a marked task", { skip: process.platform === "win32" }, async () => {
   const s = await start(["--demo"], { tools: true, own: path.join(dir, "home5") }), { models: list, layouts, english, absent } = await models(s);
@@ -134,7 +133,7 @@ test("the example has an assembly, sizes to change, an older version and a marke
   const sizes = await Promise.all(files.filter((e) => e.isFile()).map((e) => stat(path.join(e.parentPath, e.name))));
   assert.ok(sizes.reduce((n, x) => n + x.size, 0) < 1e6);
   for (const m of list) assert.equal(meshProblem(pack(readFileSync(path.join(HERE, "examples/phone-stand", m.file)))), null, m.stem);
-  if (!absent.python) assert.equal((await post(s, "/api/tasks", { title: "wider", project: back.title, model: "back" })).status, 200);
+  assert.equal((await post(s, "/api/tasks", { title: "wider", project: back.title, model: "back" })).status, 200);
   if (absent.openscad) return;
   assert.equal(layouts[0].problem, undefined);
   const made = async (slot, shelf) => { const r = await fetch(`${s.url}/api/tune/${back.id}.mesh?slot=${slot}&shelf=${shelf}`); assert.equal(r.status, 200, `slot ${slot}, shelf ${shelf}`); return volume(Buffer.from(await r.arrayBuffer())); };
@@ -153,17 +152,13 @@ test("the page follows the browser's language until another one is chosen", { sk
       await page.goto(s.url);
       await page.waitForFunction((x) => document.title === x, { timeout: 8000 }, title);
       await page.waitForFunction(() => document.querySelector("#list button"), { timeout: 8000 });
-      if (!chosen && language === "de-DE") {
-        await page.click("#taskbtn");
-        await page.waitForFunction(() => /install Python|on Windows/.test(document.querySelector("#taskpanel").textContent), { timeout: 8000 });
-      }
     }
   } finally { await browser.close(); }
 });
 test("the package holds what it needs, and not the author's settings", () => {
   const [{ files }] = JSON.parse(execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", ["pack", "--dry-run", "--json"], { cwd: HERE, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], shell: process.platform === "win32" }));
   const names = files.map((f) => f.path);
-  for (const f of ["cli.mjs", "server.mjs", "zip.mjs", "model-tasks.py", "public/app.js", "layouts/marker.scad", "examples/phone-stand/back.stl", "examples/settings/tasks.jsonl", "examples/settings/versions/index.json", "examples/settings/layouts/layouts.json"]) assert.ok(names.includes(f), f);
+  for (const f of ["cli.mjs", "server.mjs", "zip.mjs", "model-tasks.mjs", "tasks.mjs", "public/app.js", "layouts/marker.scad", "examples/phone-stand/back.stl", "examples/settings/tasks.jsonl", "examples/settings/versions/index.json", "examples/settings/layouts/layouts.json"]) assert.ok(names.includes(f), f);
   assert.ok(names.some((f) => /^examples\/settings\/marks\/.+\.json$/.test(f)));
   for (const f of ["tune.json", "layouts/layouts.json", "config.json", "tasks.jsonl"]) assert.ok(!names.includes(f), f);
   // npm installs the development packages first, and slowly, when one of these exists.

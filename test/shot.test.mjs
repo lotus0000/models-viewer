@@ -138,7 +138,7 @@ test("pictures", { skip, concurrency: 4 }, async (t) => {
 async function command(args, env = {}, during) {
   const tmp = await mkdtemp(path.join(tmpdir(), "models-viewer-cli-"));
   try {
-    const p = spawn(process.env.MODELS_PYTHON || "python3.14", [path.join(import.meta.dirname, "..", "model-tasks.py"), "shot", ...args], { env: { ...process.env, MODELS_PORT: port, MODEL_TASKS_FILE: path.join(s.dir, "tasks.jsonl"), TMPDIR: tmp, ...env } });
+    const p = spawn(process.execPath, [path.join(import.meta.dirname, "..", "model-tasks.mjs"), "shot", ...args], { env: { ...process.env, MODELS_PORT: port, MODEL_TASKS_FILE: path.join(s.dir, "tasks.jsonl"), TMPDIR: tmp, ...env } });
     let said = "", wrong = "";
     p.stdout.on("data", (d) => { said += d; });
     p.stderr.on("data", (d) => { wrong += d; });

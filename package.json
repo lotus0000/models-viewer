@@ -6,9 +6,9 @@
   "private": true,
   "license": "MIT",
   "type": "module",
-  "bin": { "models-viewer": "cli.mjs" },
-  "files": ["cli.mjs", "server.mjs", "layouts.mjs", "mesh.mjs", "tune.mjs", "zip.mjs", "serve.mjs", "shot.mjs", "shot-page.mjs", "model-tasks.py", "slice.py", "names.json", "layouts/marker.scad", "public", "examples"],
-  "engines": { "node": ">=22" },
+  "bin": { "models-viewer": "cli.mjs", "model-tasks": "model-tasks.mjs" },
+  "files": ["cli.mjs", "server.mjs", "layouts.mjs", "mesh.mjs", "tune.mjs", "zip.mjs", "serve.mjs", "shot.mjs", "shot-page.mjs", "model-tasks.mjs", "tasks.mjs", "slice.py", "names.json", "layouts/marker.scad", "public", "examples"],
+  "engines": { "node": ">=22.13" },
   "scripts": {
     "start": "node --optimize-for-size --max-semi-space-size=1 server.mjs",
     "bundle": "esbuild three-entry.js --bundle --format=esm --minify --legal-comments=inline --outfile=public/three.js",

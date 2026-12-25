@@ -11,7 +11,7 @@
 - `docs/record.mjs`：重新產生 README 的圖片。
 - `names.json`：檔名對應的中文名稱、資料夾、英文名稱（`en`），以及 `test`（試印件）或 `old`（舊版）。
 - `slice.py`：用 Bambu Studio 的官方設定切片，用法看 `--help`。預設印表機是 P3C，可用 `--printer` 更改。App 不在 `/Applications` 時，用 `config.json` 的 `bambuStudio` 指定。
-- `model-tasks.py`：AI 寫入任務用的指令，用法看 `--help`。資料在 `tasks.jsonl`，不進 git。
+- `model-tasks.mjs`：AI 寫入任務用的指令，用法看 `--help`。資料在 `tasks.jsonl`，不進 git。
 
 repo 裡的 `names.json`、`tune.json`、`layouts/` 是作者自己專案的設定，可當範例，請換成你的。用 `npx` 啟動時不會用到它們。
 
@@ -25,7 +25,7 @@ repo 裡的 `names.json`、`tune.json`、`layouts/` 是作者自己專案的設�
 
 ## 用設定檔安裝
 
-適合長期執行、用自己的設定。需要 Node.js 22 以上和 Python 3.12 以上；`config.json` 沒指定時，用 Homebrew 的 3.14。組裝圖和調整尺寸需要 OpenSCAD，切片需要 Bambu Studio。
+適合長期執行、用自己的設定。需要 Node.js 22.13 以上。組裝圖和調整尺寸需要 OpenSCAD，切片需要 Bambu Studio。
 
 ```sh
 npm install
@@ -37,14 +37,13 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 
 ## 寫入與下載
 
-- 模型檔案一律唯讀。網頁只能新增任務、留言和改狀態，記為「主人」（網站的使用者），並透過 `model-tasks.py` 寫入，和 AI 共用同一個檔案鎖。
+- 模型檔案一律唯讀。網頁只能新增任務、留言和改狀態，記為「主人」（網站的使用者），寫入方式和 `model-tasks` 相同（`tasks.mjs`），和 AI 共用同一個鎖。
 - 寫入只接受本站 `Origin` 的 JSON 請求。這不能代替登入驗證。
 - 列印資訊讀自同專案的 `<STL 檔名>_*.gcode.3mf`；切片檔比 STL 舊時會提醒重新切片。同一個模型可以有多個切片檔（例如 1 件和 16 件）。
 - 模型在伺服器先轉成小檔（`mesh.mjs`，約為原本傳輸量的三分之一），以內容命名存在 `versions/mesh/`，瀏覽器永久保留。`three.js`、`app.js` 的網址帶內容碼，改了才會重抓。文字以 brotli 或 gzip 傳送，沒變就不重傳。
 - `public/three.js` 是打包好的 three.js，只含頁面用到的部分。要多用一個 three 功能時，加到 `three-entry.js` 再執行 `npm run bundle`。
 - 組裝圖的零件位置由伺服器直接讀專案的 OpenSCAD 設計檔，見下面「組裝圖同步」。零件改名或刪除時，頁面會列出缺少的零件。
 - 縮圖由瀏覽器畫一次後存在本機，模型檔更新才重畫。
-- `config.json` 的 `python` 可指定執行 `model-tasks.py` 的 Python（3.12 以上，預設 `/opt/homebrew/bin/python3.14`）。
 
 ## 組裝圖同步
 
@@ -81,7 +80,7 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 
 ## 測試
 
-先用 `npm install` 裝開發用的套件。測試會用到 Python、OpenSCAD 和 Chrome，位置可用 `MODELS_PYTHON`、`MODELS_OPENSCAD`、`CHROME` 指定。
+先用 `npm install` 裝開發用的套件。測試會用到 OpenSCAD 和 Chrome，位置可用 `MODELS_OPENSCAD`、`CHROME` 指定。
 
 `npm test` 會在暫存資料夾開一份假的網站，檢查伺服器、模型轉檔、組裝同步，並用隱藏的 Chrome 操作網頁（含手機版面），不會動到正式資料。執行一次 `git config core.hooksPath .githooks` 後，每次 push 前會自動測試。
 

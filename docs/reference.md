@@ -11,7 +11,7 @@
 - `docs/record.mjs`: makes the pictures in the README again.
 - `names.json`: display names and folders for file names, English names (`en`), plus `test` (test prints) or `old` (old versions).
 - `slice.py`: slices with Bambu Studio's official profiles; see `--help`. The default printer is the P3C; change it with `--printer`. If the app is not in `/Applications`, set `bambuStudio` in `config.json`.
-- `model-tasks.py`: the command AI agents use to write tasks; see `--help`. Data goes in `tasks.jsonl`, which is not in git.
+- `model-tasks.mjs`: the command AI agents use to write tasks; see `--help`. Data goes in `tasks.jsonl`, which is not in git.
 
 `names.json`, `tune.json` and `layouts/` in the repo are set up for the author's own projects. Use them as examples and replace them with yours. They are not used when you start with `npx`.
 
@@ -25,7 +25,7 @@
 
 ## Install with a config file
 
-For a page that keeps running, with your own settings. You need Node.js 22 or later and Python 3.12 or later. The Python that is used unless `config.json` says otherwise is Homebrew's 3.14. Assemblies and dimension changes need OpenSCAD. Slicing needs Bambu Studio.
+For a page that keeps running, with your own settings. You need Node.js 22.13 or later. Assemblies and dimension changes need OpenSCAD. Slicing needs Bambu Studio.
 
 ```sh
 npm install
@@ -37,14 +37,13 @@ npm start                            # port 8795 by default; change it with MODE
 
 ## Writes and downloads
 
-- Model files are always read-only. The page can only add tasks, comment and change a status. These are recorded as 「主人」 (the owner, meaning whoever uses the site) and written through `model-tasks.py`, so the page and AI agents share one file lock.
+- Model files are always read-only. The page can only add tasks, comment and change a status. These are recorded as 「主人」 (the owner, meaning whoever uses the site) and written the same way as `model-tasks` does (`tasks.mjs`), so the page and AI agents share one lock.
 - Writes are accepted only as JSON requests with this site's `Origin`. This does not replace a login.
 - Print info is read from `<STL name>_*.gcode.3mf` in the same project. If a sliced file is older than its STL, the page reminds you to slice again. A model can have several sliced files (for example 1 copy and 16 copies).
 - The server first turns models into small files (`mesh.mjs`, about a third of the original transfer size). They are named by content, stored in `versions/mesh/`, and kept by the browser for good. The addresses of `three.js` and `app.js` carry a content code, so they are fetched again only after a change. Text is sent with brotli or gzip, and not resent if unchanged.
 - `public/three.js` is a bundled three.js with only the parts the page uses. To use another three feature, add it to `three-entry.js` and run `npm run bundle`.
 - The server reads part positions for assemblies straight from the project's OpenSCAD designs; see "Assembly sync" below. If a part is renamed or deleted, the page lists what is missing.
 - The browser draws each thumbnail once and stores it locally. It is redrawn only when the model file changes.
-- `python` in `config.json` sets the Python (3.12 or later, default `/opt/homebrew/bin/python3.14`) that runs `model-tasks.py`.
 
 ## Assembly sync
 
@@ -81,7 +80,7 @@ npm start                            # port 8795 by default; change it with MODE
 
 ## Tests
 
-Install the development packages first with `npm install`. The tests use Python, OpenSCAD and Chrome. `MODELS_PYTHON`, `MODELS_OPENSCAD` and `CHROME` say where they are.
+Install the development packages first with `npm install`. The tests use OpenSCAD and Chrome. `MODELS_OPENSCAD` and `CHROME` say where they are.
 
 `npm test` starts a fake site in a temporary folder. It checks the server, model conversion and assembly sync, and operates the page in a hidden Chrome (including the phone layout). It does not touch real data. Run `git config core.hooksPath .githooks` once to run the tests before every push.
 

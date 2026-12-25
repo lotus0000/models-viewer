@@ -1165,7 +1165,7 @@ function renderTasks() {
   const head = el("div", { id: "taskhead" }, el("strong", { textContent: where }));
   if (scope && !showAll) head.append(el("button", { textContent: adding ? t("取消") : t("新增"), onclick: () => { adding = !adding; renderTasks(); if (adding) taskPanel.querySelector("form input")?.focus(); } }));
   if (scope) head.append(el("button", { textContent: showAll ? t("只看選取的") : t("看全部"), onclick: () => { showAll = !showAll; renderTasks(); } }));
-  taskPanel.replaceChildren(head, ...(absent.python ? [el("p", { className: "warn", textContent: said(absent.python) })] : []), ...(adding && scope && !showAll ? [addForm()] : []), ...(open.length ? open : [el("p", { textContent: t("沒有未完成的任務") })]),
+  taskPanel.replaceChildren(head, ...(adding && scope && !showAll ? [addForm()] : []), ...(open.length ? open : [el("p", { textContent: t("沒有未完成的任務") })]),
     ...(done.length ? [fold("done", t("已完成"), done.length, done)] : []));
 }
 async function loadTasks(force) {
@@ -1322,7 +1322,7 @@ function setMarking(on) {
   stroke = null;
   if (on) {
     if (picked) choose(null);
-    marker.querySelector("output").textContent = said(absent.python) || "";
+    marker.querySelector("output").textContent = "";
     stopSeeing();
     makeRoom();
     if (innerWidth <= 700) openTasks(false);
