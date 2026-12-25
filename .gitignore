@@ -1,7 +1,7 @@
 node_modules/
-config.json
-tasks.jsonl
+/config.json
+/tasks.jsonl
 .DS_Store
-versions/
-printlog/
-marks/
+/versions/
+/printlog/
+/marks/

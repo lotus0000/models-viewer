@@ -13,17 +13,26 @@ import { brotliCompress, brotliDecompress, constants, gunzip as gunzipCallback, 
 import { readLayout } from "./layouts.mjs";
 import { pack, wholeStl } from "./mesh.mjs";
 import { makeTuned, readTune, readValues, Refused } from "./tune.mjs";
+import { unzip } from "./zip.mjs";
 
 const run = promisify(execFile);
 const gzip = promisify(gzipCallback), gunzip = promisify(gunzipCallback);
 const brotli = (body, quality) => promisify(brotliCompress)(body, { params: { [constants.BROTLI_PARAM_QUALITY]: quality } }), unbrotli = promisify(brotliDecompress);
 const PORT = Number(process.env.MODELS_PORT || 8795);
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), "public");
-const NAMES = path.join(PUBLIC, "..", "names.json");
+const NAMES = process.env.MODELS_NAMES || path.join(PUBLIC, "..", "names.json");
 const TASKS = process.env.MODEL_TASKS_FILE || path.join(PUBLIC, "..", "tasks.jsonl"); // written by model-tasks.py
 // depth: 1 = <root>/<project>/..., 2 = <root>/<project>/<worktree>/...
-const { roots: ROOTS, hosts, python = "/opt/homebrew/bin/python3.14", openscad = "/opt/homebrew/bin/openscad", lumina: LUMINA } = JSON.parse(await readFile(process.env.MODELS_CONFIG || path.join(PUBLIC, "..", "config.json"), "utf8"));
+const { roots: ROOTS, hosts, python = "/opt/homebrew/bin/python3.14", openscad = "/opt/homebrew/bin/openscad", lumina: LUMINA, quick: QUICK } = JSON.parse(await readFile(process.env.MODELS_CONFIG || path.join(PUBLIC, "..", "config.json"), "utf8"));
+// QUICK is set when cli.mjs started the server for someone's own folders: the page then follows the browser's language,
+// big folders open sooner, and programs that are not installed (python, openscad or slicer is null) are named on the page.
+const ABSENT = QUICK && {
+  ...(python === null && { python: process.platform === "win32" ? "在 Windows 上還不能儲存任務和標記" : "要儲存任務和標記，請安裝 Python 3.12 以上，再重新啟動" }),
+  ...(openscad === null && { openscad: "要在這裡調整尺寸，請安裝 OpenSCAD（openscad.org），再重新啟動" }),
+  ...(QUICK.slicer === null && { slicer: "要切片，請安裝 Bambu Studio" }),
+};
 const SKIP = new Set(["archive", "node_modules", "venv", "__pycache__", "site-packages", "Library"]);
+if (QUICK) SKIP.delete("archive");
 const HOSTS = new Set([...hosts, `127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 const ORIGINS = new Set([...hosts.map((h) => `https://${h}`), `http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
 const STATUSES = new Set(["todo", "doing", "review", "done"]);
@@ -80,7 +89,7 @@ async function makeMesh(v) {
     if (body && versionId(createHash("sha256").update(body).digest("hex")) === v) { stl = body; break; }
   }
   if (!stl) return null;
-  const body = await brotli(pack(stl), 11);
+  const body = await brotli(pack(stl), QUICK ? 5 : 11);
   await mkdir(MESHES, { recursive: true });
   await writeFile(file + ".new", body);
   await rename(file + ".new", file);
@@ -101,6 +110,10 @@ const LAYOUTS = process.env.MODELS_LAYOUTS || path.join(PUBLIC, "..", "layouts")
 let layouts = new Map(Object.entries(JSON.parse(await readFile(LAYOUTS_KEPT, "utf8").catch(() => "{}"))));
 async function updateLayouts(scads, root) {
   const plans = JSON.parse(await readFile(path.join(LAYOUTS, "layouts.json"), "utf8"));
+  if (!openscad) {
+    layouts = new Map(plans.filter((p) => layouts.has(p.id)).map(({ id }) => [id, { ...layouts.get(id), problem: "沒有安裝 OpenSCAD，零件排列不會跟著設計檔更新" }]));
+    return;
+  }
   const own = (await readdir(LAYOUTS)).map((f) => path.join(LAYOUTS, f));
   const stamp = async (files) => (await Promise.all(files.sort().map((f) => stat(f).then((s) => `${f}:${s.size}:${s.mtimeMs}`, () => f)))).join("\n");
   const mine = await stamp(own);
@@ -137,7 +150,7 @@ async function attachTunes(hits, scads, root) {
       const files = scads.filter((f) => f.startsWith(path.join(root, project) + path.sep)).sort();
       const stamps = await Promise.all(files.map((f) => stat(f).then((s) => `${f}:${s.size}:${s.mtimeMs}`, () => f)));
       const design = createHash("sha256").update(stamps.join("\n")).digest("hex").slice(0, 16);
-      hit.info.tune = { ...(await readTune(plan, stem, root)), design };
+      hit.info.tune = openscad ? { ...(await readTune(plan, stem, root)), design } : { controls: [], note: ABSENT.openscad, design };
       hit.plan = plan; hit.root = root;
     } catch (e) { console.error("tune", stem, e.message); }
   }
@@ -176,12 +189,12 @@ async function contentHash(file, s) {
   return hash;
 }
 
-// Print facts from a Bambu Studio slice. unzip is given the path as an argument, never a shell.
+// Print facts from a Bambu Studio slice.
 const sliceCache = new Map();
 async function readSlice(file, s) {
   const tag = `${s.size}:${s.mtimeMs}`, old = sliceCache.get(file);
   if (old?.tag === tag) return old.facts;
-  const part = async (name) => (await run("/usr/bin/unzip", ["-p", file, name], { maxBuffer: 8e6 })).stdout;
+  const part = async (name) => (await unzip(file, name)).toString("utf8");
   const [info, settings] = await Promise.all([part("Metadata/slice_info.config"), part("Metadata/project_settings.config").then(JSON.parse)]);
   const sum = (key) => [...info.matchAll(new RegExp(`key="${key}" value="([\\d.]+)"`, "g"))].reduce((n, m) => n + Number(m[1]), 0);
   const facts = {
@@ -311,7 +324,7 @@ async function readPictures() {
 const idOf = (file) => createHash("sha256").update(file).digest("hex").slice(0, 16);
 
 const slices = new Map();
-let index = new Map(), scanning = null, scannedAt = 0;
+let index = new Map(), keeping = Promise.resolve(), scanning = null, scannedAt = 0;
 function scan() {
   if (scanning) return scanning;
   if (Date.now() - scannedAt < 3000) return Promise.resolve();
@@ -327,6 +340,7 @@ function scan() {
         const s = await stat(file).catch(() => null);
         if (!s) continue;
         const parts = path.relative(root.dir, file).split(path.sep);
+        if (root.name && parts.length === 1) parts.unshift(root.name); // lies in the folder itself, not in a project
         const id = idOf(file);
         next.set(id, { file, info: {
           id, ...describe(rules, parts[0], parts.slice(root.depth).join("/")),
@@ -352,14 +366,15 @@ function scan() {
       else { had.add(info.hash); info.kind = "old"; }
     }
     for (const [dir, scads] of designs) await attachTunes([...next.values()].filter((h) => h.file.startsWith(dir + path.sep)), scads, dir).catch((e) => console.error("tune", e.message));
-    await keepVersions(found).catch((e) => console.error("versions", e.message));
+    keeping = keeping.then(() => keepVersions(found)).catch((e) => console.error("versions", e.message));
+    if (!QUICK) await keeping; // a stranger's folder may be big, and copies of it can wait
     for (const { info } of next.values()) {
       const all = Object.hasOwn(versions, info.key) ? versions[info.key] : [];
       info.versions = all.filter((v) => v.id !== versionId(info.hash)).sort((a, b) => b.mtime - a.mtime).slice(0, 20);
     }
     await readPictures();
     index = next; scannedAt = Date.now();
-    prepareMeshes();
+    if (!QUICK) prepareMeshes();
   })().finally(() => { scanning = null; }));
 }
 
@@ -392,6 +407,7 @@ async function asset(name) {
     const made = {};
     for (const f of files) {
       let text = await readFile(path.join(PUBLIC, f), "utf8");
+      if (QUICK && f === "index.html") text = text.replace("<html ", "<html data-lang=\"auto\" ");
       for (const d of ASSETS[f]) text = text.replaceAll(`"/${d}"`, `"/${d}?v=${made[d].hash}"`);
       made[f] = { text, hash: createHash("sha256").update(text).digest("hex").slice(0, 16) };
     }
@@ -512,6 +528,7 @@ async function writeTask(id, body, marks) {
     args.push("--by=主人", "--", title);
   }
   if (id) args.push("--by=主人");
+  if (!python) return ABSENT.python;
   const { stdout } = await run(python, args, { timeout: 10000 });
   return { task: Number(stdout.match(/task (\d+)/)?.[1]) };
 }
@@ -553,7 +570,7 @@ async function addMarks(body) {
   }
 }
 
-http.createServer(async (req, res) => {
+export const server = http.createServer(async (req, res) => {
   const send = (code, type, body) => res.writeHead(code, { "content-type": type }).end(body);
   try {
     res.setHeader("cache-control", "private, no-cache");
@@ -578,10 +595,11 @@ http.createServer(async (req, res) => {
       return typeof result === "string" ? send(400, "text/plain; charset=utf-8", result) : send(200, "application/json", JSON.stringify(result || {}));
     }
     if (req.method !== "GET" && req.method !== "HEAD") return send(405, "text/plain", "not allowed");
+    if (QUICK && url.pathname === "/api/running") return send(200, "text/plain", QUICK.id); // cli.mjs asks before it starts another one
     if (url.pathname === "/api/models") {
       await scan();
       const list = [...index.values(), ...pictures.values()].map((hit) => { const { hash, key, ...m } = hit.info; return { ...m, plates: platesOf(hit), v: versionOf(hit), log: logOf(hit) }; }).sort((a, b) => a.order - b.order || b.mtime - a.mtime);
-      const body = JSON.stringify({ models: list, layouts: [...layouts.values()].map(({ tag, failed, ...x }) => x), english: await english() });
+      const body = JSON.stringify({ models: list, layouts: [...layouts.values()].map(({ tag, failed, ...x }) => x), english: await english(), ...(QUICK && { absent: ABSENT }) });
       return await sendCached(req, res, "application/json", "models", body, async () => body);
     }
     const photo = url.pathname.match(/^\/api\/photo\/([0-9a-f]{32}\.jpg)$/)?.[1], marked = url.pathname.match(/^\/api\/marks\/([0-9a-f]{16}(?:-\d{1,2}\.jpg|\.json))$/)?.[1];
@@ -664,7 +682,7 @@ http.createServer(async (req, res) => {
     console.error(new Date().toISOString(), req.url, e.message);
     if (!res.headersSent) send(500, "text/plain", "error"); else res.destroy();
   }
-}).listen(PORT, "127.0.0.1", () => console.log(new Date().toISOString(), `listening on 127.0.0.1:${PORT}`));
+}).listen(PORT, "127.0.0.1", () => { if (!QUICK) console.log(new Date().toISOString(), `listening on 127.0.0.1:${PORT}`); });
 // Notice new versions even when nobody has the page open.
 setInterval(() => scan().catch((e) => console.error("scan", e.message)), 5 * 60000);
 scan().catch((e) => console.error("scan", e.message));

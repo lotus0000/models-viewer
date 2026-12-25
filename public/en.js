@@ -16,7 +16,7 @@ export const words = {
   // colours
   "藍": "Blue", "白": "White", "灰": "Grey", "黑": "Black", "紅": "Red", "橘": "Orange", "黃": "Yellow", "綠": "Green", "紫": "Purple", "粉": "Pink", "自訂顏色": "Custom colour",
   // details of a model
-  "{h} 小時 {m} 分": "{h} h {m} min", "{m} 分": "{m} min", "還沒有切片檔，無法估計列印時間": "Not sliced yet, so there is no print time", "{n} 件：": "{n} {n|copy|copies}: ", "列印約 {time}": "Prints in about {time}",
+  "{h} 小時 {m} 分": "{h} h {m} min", "{m} 分": "{m} min", "還沒有切片檔，無法估計列印時間": "Not sliced yet, so there is no print time", "。": ". ", "{n} 件：": "{n} {n|copy|copies}: ", "列印約 {time}": "Prints in about {time}",
   "{n} 層壁": "{n} {n|wall|walls}", "{n} 層底": "{n} bottom {n|layer|layers}", "層高 {n} mm": "{n} mm layers", "要支撐": "supports", "免支撐": "no supports", "切片檔比模型舊，請重新切片再印": "The sliced file is older than the model. Slice again before printing.",
   "下載列印檔": "Download print file", "下載切片檔": "Download sliced file", "下載舊切片檔": "Download old sliced file", "（{n} 件）": " ({n} {n|copy|copies})", "下載 STL": "Download STL",
   "長": "Length", "寬": "Width", "高": "Height", "載入 {name}…": "Loading {name}…", "打不開 {name}：{why}": "Could not open {name}: {why}", "{n} 種耗材": "{n} {n|filament|filaments}", "換色 {n} 次": "{n} colour {n|change|changes}",
@@ -56,6 +56,7 @@ export const words = {
 export const server = {
   "專案": "Project", "Orca：{x}": "Orca: {x}", "Lumina 作品庫": "Lumina library", "Lumina 範例": "Lumina sample", "Lumina 下載": "Lumina download", "Lumina 疊色": "Lumina layered colours", "手辦": "Figures", "疊色 {x}": "Layered print {x}", "範例：{x}": "Sample: {x}", "從 git 重做": "rebuilt from git", "主人": "Owner",
   "設計檔有 {x} 個零件還沒對應到模型，沒有顯示": "Parts in the design with no matching model, not shown: {x}", "讀不到設計檔的排列，目前是上次的位置": "Could not read the design's layout. These are the last known positions.",
+  "在 Windows 上還不能儲存任務和標記": "Tasks and marks cannot be saved on Windows yet", "要儲存任務和標記，請安裝 Python 3.12 以上，再重新啟動": "To save tasks and marks, install Python 3.12 or later and start again", "要在這裡調整尺寸，請安裝 OpenSCAD（openscad.org），再重新啟動": "To adjust sizes here, install OpenSCAD (openscad.org) and start again", "要切片，請安裝 Bambu Studio": "To slice it, install Bambu Studio", "沒有安裝 OpenSCAD，零件排列不會跟著設計檔更新": "OpenSCAD is not installed, so the layout does not follow the design file",
   "請選結果": "Choose a result", "一次最多 4 張照片": "At most 4 photos at a time", "照片格式不正確": "The photo format is not supported", "找不到這筆紀錄，可能已刪除": "This record is missing. It may have been deleted.", "狀態不正確": "Unknown status", "「{x}」要填大於 0 的數字，最多兩位小數": "“{x}” needs a number above 0, with at most two decimals", "選項不正確": "That choice is not on the list", "沒有新的尺寸": "There are no new sizes", "沒有這一盤": "There is no such plate", "請輸入內容": "Write something first", "請輸入標題": "Enter a title",
   "請寫一句要做什麼": "Write what should be done", "標記要有 1 到 12 個": "There must be 1 to 12 marks", "圖片格式不正確": "The picture format is not supported", "找不到這個模型，請按「更新」": "This model is missing. Press Refresh.", "標記格式不正確": "The marks are not in the right format",
   "內容格式不正確或太長": "The content is too long or not in the right format", "內容格式不正確": "The content is not in the right format", "找不到這個模型，請重新整理": "This model is missing. Reload the page.",

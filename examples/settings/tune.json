@@ -1,0 +1,8 @@
+[
+  { "project": "phone-stand", "scad": "phone-stand.scad",
+    "en": { "線槽寬度": "Cable slot width", "托架高度": "Shelf height", "量充電頭最寬的地方，再加 1。": "Measure the widest part of your plug and add 1.", "充電頭比較長就調高。": "Higher for a longer plug." },
+    "controls": {
+      "slot": { "label": "線槽寬度", "variable": "slot_width", "from": "phone-stand.scad", "min": 5, "max": 20, "step": 0.5, "hint": "量充電頭最寬的地方，再加 1。" },
+      "shelf": { "label": "托架高度", "variable": "shelf_height", "from": "phone-stand.scad", "min": 46, "max": 60, "step": 1, "hint": "充電頭比較長就調高。" } },
+    "models": { "back": { "controls": ["slot", "shelf"], "set": { "part": "back" } } } }
+]

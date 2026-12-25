@@ -8,7 +8,7 @@
 A .3mf is sliced with the settings saved inside it and written as DIR/<stem>.gcode.3mf.
 An STL is written as DIR/<stem>[_xN]_<printer>_<material>.gcode.3mf: no supports; keeps the STL's orientation.
 """
-import argparse, json, pathlib, subprocess, sys, tempfile
+import argparse, json, os, pathlib, subprocess, sys, tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 
@@ -48,7 +48,8 @@ def main():
     p.add_argument("--bottoms", type=int, default=4)
     p.add_argument("--infill", type=int, default=15)
     o = p.parse_args()
-    config = json.loads((HERE / "config.json").read_text())
+    settings = pathlib.Path(os.environ.get("MODELS_CONFIG", HERE / "config.json"))
+    config = json.loads(settings.read_text()) if settings.exists() else {}
     app = pathlib.Path(config.get("bambuStudio", "/Applications/BambuStudio.app")) / "Contents"
     root = app / "Resources/profiles/BBL"
     if o.stl.suffix.lower() == ".3mf":

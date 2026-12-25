@@ -6,7 +6,9 @@ export const store = { // storage may be blocked: then nothing is remembered, an
   drop(test) { try { for (const k of Object.keys(localStorage)) if (test(k)) localStorage.removeItem(k); } catch { /* nothing kept */ } },
 };
 const one = (key, all) => (all.includes(store.get(key)) ? store.get(key) : all[0]); // the first is the usual one
-export const lang = one("lang", ["zh", "en"]), unit = one("unit", ["cm", "mm", "m"]);
+// Chinese, unless the server left the choice to the browser (started with one command).
+const english = document.documentElement.dataset.lang === "auto" && !/^zh\b/i.test(navigator.language);
+export const lang = one("lang", english ? ["en", "zh"] : ["zh", "en"]), unit = one("unit", ["cm", "mm", "m"]);
 
 // Chinese is written in the code. Other languages look it up: `words` for the page, `server` for what the server sends.
 const { words, server } = lang === "en" ? await import("/en.js") : { words: {}, server: {} };
