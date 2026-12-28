@@ -203,15 +203,15 @@ function filamentsOf(list) {
   const used = [...sums.values()].map((f) => ({ ...f, grams: Math.round(f.grams * 100) / 100 })).filter((f) => f.grams);
   return used.length ? used : undefined;
 }
-// The same from the <plate>s of a slice. A plate that weighs something but names no filament makes it unknown.
+// The same from the <plate>s of a slice. A plate that names no filament makes it unknown, unless it says it weighs 0.
 function slicedFilaments(info) {
   const all = [];
   for (const [plate] of info.matchAll(/<plate>[\s\S]*?<\/plate>/g)) {
     const lines = [...plate.matchAll(/<filament\s[^>]*>/g)].map(([line]) => {
       const value = (key) => line.match(new RegExp(`\\s${key}="([^"]*)"`))?.[1];
-      return { type: value("type"), color: value("color"), grams: parseFloat(value("used_g")) };
+      return { type: value("type"), color: value("color"), grams: /^\d+(\.\d+)?$/.test(value("used_g")) ? Number(value("used_g")) : NaN };
     });
-    if (!lines.length && Number(plate.match(/key="weight" value="([\d.]+)"/)?.[1])) return undefined;
+    if (!lines.length && Number(plate.match(/key="weight" value="([\d.]+)"/)?.[1] ?? NaN) !== 0) return undefined;
     all.push(...lines);
   }
   return filamentsOf(all);

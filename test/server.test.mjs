@@ -189,6 +189,27 @@ test("a sliced file says how many grams of each colour it uses", async () => {
   // Better no numbers than only some of them.
   for (const name of ["none", "partly", "odd"]) assert.deepEqual([found[name].seconds > 0, "filaments" in found[name]], [true, false], name);
 });
+test("a sliced file with something unreadable gives no grams at all", async () => {
+  const good = '<metadata key="prediction" value="60"/><metadata key="weight" value="5"/><object identify_id="1"/><filament id="1" type="PLA" color="#00AE42" used_g="5"/>';
+  const bare = (weight) => `<metadata key="prediction" value="60"/>${weight}<object identify_id="2"/>`, line = (used) => bare('<metadata key="weight" value="5"/>') + `<filament id="2" type="PLA" color="#000000" ${used}/>`;
+  const second = {
+    comma: line('used_g="45,49"'), letters: line('used_g="5abc"'), nan: line('used_g="nan"'), minus: line('used_g="-5"'), nothing: line('used_g=""'), missing: line('used_m="1"'), quotes: line("used_g='5'"),
+    turned: bare('<metadata value="12.5" key="weight"/>'), weightquotes: bare("<metadata key='weight' value='12.5'/>"), weightcomma: bare('<metadata key="weight" value="12,5"/>'), noweight: bare(""),
+    zero: bare('<metadata key="weight" value="0.00"/>'), // read, and nothing is printed: the only one that may be passed over
+  };
+  for (const [name, plate] of Object.entries(second)) { await s.put(`projects/unreadable/${name}.stl`, box(5, 5, 5)); await s.put(`projects/unreadable/${name}_a.gcode.3mf`, sliced({}, [good, plate])); }
+  const found = (await s.models()).models.filter((m) => m.stem in second);
+  assert.deepEqual(Object.fromEntries(found.map((m) => [m.stem, [m.slices[0].seconds, m.slices[0].filaments]])),
+    Object.fromEntries(Object.keys(second).map((name) => [name, [120, name === "zero" ? [{ type: "PLA", color: "#00AE42", grams: 5 }] : undefined]])));
+});
+test("a figure whose plates have an odd shape does no harm", async () => {
+  const filaments = [{ type: "PLA", color: "#00AE42", grams: 5 }], odd = { word: "x", object: { name: "a", filaments }, list: [null, { name: "a", seconds: 60, filaments: filaments[0] }, { name: "b", seconds: 60, filaments }] };
+  for (const [i, label] of Object.keys(odd).entries()) for (const [end, body] of [[".3mf", "x"], [".png", "x"], [".json", JSON.stringify({ name: "o.3mf", at: 1, title: "手辦", figure: true, label, colors: [], plates: odd[label] })]])
+    await s.put(`versions/prints/${String(i + 4).repeat(64)}${end}`, body);
+  assert.equal((await raw("/api/models?now")).status, 200);
+  const found = (await s.models()).models.filter((m) => m.figure && m.label in odd);
+  assert.deepEqual(Object.fromEntries(found.map((m) => [m.label, m.plates])), { word: undefined, object: undefined, list: [{}, { name: "a", seconds: 60 }, { name: "b", seconds: 60, filaments }] });
+});
 test("the plates of a figure say how many grams of each colour they use", async () => {
   const good = { type: "PLA", color: "#00ae42", grams: 1.004 }, base = "versions/prints/" + "3".repeat(64);
   const lists = [[good, { ...good, grams: 2 }, { type: "TPU", color: "#8A9097FF", grams: 3.5 }], undefined, [], "PLA", [null], [good, { ...good, color: "red" }], [{ ...good, color: ["#00AE42"] }], [{ ...good, grams: "5" }], [{ ...good, grams: -1 }], [{ ...good, type: "" }]];
