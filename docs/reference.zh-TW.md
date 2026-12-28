@@ -69,6 +69,7 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 - 模型檔案一律唯讀。網頁只能新增任務、留言和改狀態，記為「主人」（網站的使用者），寫入方式和 `model-tasks` 相同（`tasks.mjs`），和 AI 共用同一個鎖。
 - 寫入只接受本站 `Origin` 的 JSON 請求。這不能代替登入驗證。
 - 列印資訊讀自同專案的 `<STL 檔名>_*.gcode.3mf`；切片檔比 STL 舊時會提醒重新切片。同一個模型可以有多個切片檔（例如 1 件和 16 件）。
+- `GET /api/models` 裡，模型的每個 `slices` 有 `filaments`：整個切片檔（所有盤加起來）每個顏色用幾克，例如 `[{ "type": "PLA", "color": "#00AE42", "grams": 45.49 }]`。同材質同顏色加在一起，`color` 是大寫的 `#RRGGBB`，`grams` 最多 2 位小數。切片檔沒寫，或有一部分讀不懂時，就沒有這個欄位。
 - 模型在伺服器先轉成小檔（`mesh.mjs`，約為原本傳輸量的三分之一），以內容命名存在 `versions/mesh/`，瀏覽器永久保留。`three.js`、`app.js` 的網址帶內容碼，改了才會重抓。文字以 brotli 或 gzip 傳送，沒變就不重傳。
 - `public/three.js` 是打包好的 three.js，只含頁面用到的部分。要多用一個 three 功能時，加到 `three-entry.js` 再執行 `npm run bundle`。
 - 組裝圖的零件位置由伺服器直接讀專案的 OpenSCAD 設計檔，見下面「組裝圖同步」。零件改名或刪除時，頁面會列出缺少的零件。
@@ -139,7 +140,7 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 ## 手辦
 
 - 和疊色範例放在同一個地方：`versions/prints/<3MF 的 sha256>` 加 `.3mf`、`.glb`、`.png`、`.json`，不進 git（別人的作品不可散布）。
-- `.json` 用 `title: "手辦"`、`figure: true`、`source`、`series`（哪一個手辦，同名的收在「手辦」裡的同一個資料夾）、`label`、`note`、`colors`、`steps`（列印步驟，一行一步）、`plates`（每盤的 `name` 和 `seconds`，有才顯示列印進度）、`view`（打開時的視角，例如 `above`）。顏色在 GLB 裡，不跟網站的顏色變；GLB 沒有法線時頁面會自己算。
+- `.json` 用 `title: "手辦"`、`figure: true`、`source`、`series`（哪一個手辦，同名的收在「手辦」裡的同一個資料夾）、`label`、`note`、`colors`、`steps`（列印步驟，一行一步）、`plates`（每盤的 `name` 和 `seconds`，知道的話再加 `filaments`：每個顏色的克數，格式和 `slices` 的一樣；有 `plates` 才顯示列印進度）、`view`（打開時的視角，例如 `above`）。顏色在 GLB 裡，不跟網站的顏色變；GLB 沒有法線時頁面會自己算。
 - 要能「拆開」，GLB 裡每個零件各一個 mesh：`name` 是點零件時顯示的名稱，`extras.apart` 是拆開時移動的距離 `[x, y, z]`（mm，Z 朝上）。
 - 關節會動的手辦，在 GLB 最外層的 `extras` 放 `joints`（和 `poses`），頁面才會出現「扭動」和「姿勢」：
   - `joints`：`{ "左前大腿": { "on": "掛在哪個關節", "at": [x, y, z], "turns": [{ "name": "前後擺", "axis": [1, 0, 0], "min": -45, "max": 45 }] } }`。沒寫 `on` 就是掛在身體上。`turns` 從外層寫到內層，角度用度，`min` 和 `max` 要是實物真的能轉的範圍。球頭加 `"round": true`，前兩個方向共用一個圓形範圍。一格一格轉的關節，在那個方向加 `"step": 9`。

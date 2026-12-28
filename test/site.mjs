@@ -72,7 +72,8 @@ export function zip(files, claim = {}) {
   end.writeUInt32LE(0x06054b50, 0); end.writeUInt32LE(claim.list ?? names.length, 12); end.writeUInt32LE(claim.listAt ?? at, 16);
   return Buffer.concat([...bodies, names, end]);
 }
-export const sliced = (claim) => zip({
-  "Metadata/slice_info.config": '<config><plate><metadata key="prediction" value="3600"/><metadata key="weight" value="12.5"/><object identify_id="1"/></plate></config>',
+// `plates`: the inside of each <plate> of the sliced file.
+export const sliced = (claim, plates = ['<metadata key="prediction" value="3600"/><metadata key="weight" value="12.5"/><object identify_id="1"/>']) => zip({
+  "Metadata/slice_info.config": `<config>${plates.map((p) => `<plate>${p}</plate>`).join("")}</config>`,
   "Metadata/project_settings.config": JSON.stringify({ wall_loops: "3", bottom_shell_layers: "4", layer_height: "0.2", enable_support: "0", filament_type: ["PLA"], curr_bed_type: "Textured PEI Plate", printer_model: "Printer" }),
 }, claim);

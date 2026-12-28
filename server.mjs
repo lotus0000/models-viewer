@@ -190,6 +190,32 @@ async function contentHash(file, s) {
   return hash;
 }
 
+// Grams of each colour, the same material and colour added together. Nothing at all when a line cannot be
+// read: a cost worked out from only some of the filament would look right and be too low.
+function filamentsOf(list) {
+  if (!Array.isArray(list)) return undefined;
+  const sums = new Map();
+  for (const f of list) {
+    if (typeof f?.type !== "string" || !f.type || typeof f.color !== "string" || !/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(f.color) || !Number.isFinite(f.grams) || f.grams < 0) return undefined;
+    const color = f.color.slice(0, 7).toUpperCase(), key = `${f.type} ${color}`;
+    sums.set(key, { type: f.type, color, grams: (sums.get(key)?.grams || 0) + f.grams });
+  }
+  const used = [...sums.values()].map((f) => ({ ...f, grams: Math.round(f.grams * 100) / 100 })).filter((f) => f.grams);
+  return used.length ? used : undefined;
+}
+// The same from the <plate>s of a slice. A plate that weighs something but names no filament makes it unknown.
+function slicedFilaments(info) {
+  const all = [];
+  for (const [plate] of info.matchAll(/<plate>[\s\S]*?<\/plate>/g)) {
+    const lines = [...plate.matchAll(/<filament\s[^>]*>/g)].map(([line]) => {
+      const value = (key) => line.match(new RegExp(`\\s${key}="([^"]*)"`))?.[1];
+      return { type: value("type"), color: value("color"), grams: parseFloat(value("used_g")) };
+    });
+    if (!lines.length && Number(plate.match(/key="weight" value="([\d.]+)"/)?.[1])) return undefined;
+    all.push(...lines);
+  }
+  return filamentsOf(all);
+}
 // Print facts from a Bambu Studio slice.
 const sliceCache = new Map();
 async function readSlice(file, s) {
@@ -204,6 +230,7 @@ async function readSlice(file, s) {
     walls: Number(settings.wall_loops), bottoms: Number(settings.bottom_shell_layers),
     layer: Number(settings.layer_height), support: settings.enable_support === "1",
     filament: [settings.filament_type].flat()[0], plate: settings.curr_bed_type, printer: settings.printer_model || settings.printer_settings_id,
+    filaments: slicedFilaments(info),
   };
   sliceCache.set(file, { tag, facts });
   return facts;
@@ -312,7 +339,7 @@ async function readPrints() {
     const gcode = path.join(PRINTS, sha + ".gcode.3mf"), cut = await stat(gcode).catch(() => null);
     const slice = cut && await readSlice(gcode, cut).catch((e) => console.error("slice", gcode, e.message));
     prints.set(sha, { files: { ...(cut && { gcode }), ...(solid && { glb }), png: path.join(PRINTS, sha + ".png"), print: path.join(PRINTS, sha + ".3mf") }, sha, id, name: `${[kept.series, label].filter(Boolean).join(" ").replace(/[/:]/g, "-").replace(/\s+/g, " ")}.3mf`, info: {
-      id, title: kept.title || "Lumina 疊色", series: kept.series || undefined, figure: Boolean(kept.figure), label, kind: "main", order: 0, mtime: kept.at, slices: slice ? [slice] : [], versions: [], source: kept.source || (kept.note ? "Lumina 範例" : "Lumina 下載"), file: kept.name, note: kept.note, steps: kept.steps, plates: kept.plates, view: kept.view,
+      id, title: kept.title || "Lumina 疊色", series: kept.series || undefined, figure: Boolean(kept.figure), label, kind: "main", order: 0, mtime: kept.at, slices: slice ? [slice] : [], versions: [], source: kept.source || (kept.note ? "Lumina 範例" : "Lumina 下載"), file: kept.name, note: kept.note, steps: kept.steps, plates: kept.plates?.map?.((p) => ({ ...p, filaments: filamentsOf(p?.filaments) })), view: kept.view,
       picture: solid ? "glb" : "png", print: true, colors: (kept.colors || []).filter((c) => /^#[0-9a-f]{6}/i.test(c)).map((c) => c.slice(0, 7)), layer: kept.layer,
     } });
   }

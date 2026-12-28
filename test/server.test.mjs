@@ -172,6 +172,31 @@ test("one broken sliced file does not hide the prints after it", async () => {
   const found = (await s.models()).models.filter((m) => /^(first|second)$/.test(m.label)).sort((a, b) => (a.label < b.label ? -1 : 1));
   assert.deepEqual(found.map((m) => [m.label, m.slices.map((x) => x.seconds)]), [["first", []], ["second", [3600]]]);
 });
+test("a sliced file says how many grams of each colour it uses", async () => {
+  const line = (type, color, grams) => `<filament id="1" tray_info_idx="X" type="${type}" color="${color}" used_m="1" used_g="${grams}" volume_type="Standard"/>`;
+  const plate = (weight, ...lines) => `<metadata key="prediction" value="60"/><metadata key="weight" value="${weight}"/><object identify_id="1"/>${lines.join("")}`;
+  const files = {
+    several: [plate(30.31, line("PLA", "#00ae42", "10.10"), line("PLA", "#FFFFFFFF", "20.2"), line("PLA", "#000000", "0.00")), plate(8.7, line("PLA", "#00AE42", "0.2"), line("TPU", "#00AE42", "8.5"))],
+    none: [plate(12.5)],
+    partly: [plate(5, line("PLA", "#00AE42", "5")), plate(7)],
+    odd: [plate(5, line("PLA", "green", "2"), line("PLA", "#00AE42", "3"))],
+    empty: [plate(5, line("PLA", "#00AE42", "5")), plate(0)],
+  };
+  for (const [name, plates] of Object.entries(files)) { await s.put(`projects/grams/${name}.stl`, box(5, 5, 5)); await s.put(`projects/grams/${name}_a.gcode.3mf`, sliced({}, plates)); }
+  const found = Object.fromEntries((await s.models()).models.filter((m) => m.stem in files).map((m) => [m.stem, m.slices[0]]));
+  assert.deepEqual(found.several.filaments, [{ type: "PLA", color: "#00AE42", grams: 10.3 }, { type: "PLA", color: "#FFFFFF", grams: 20.2 }, { type: "TPU", color: "#00AE42", grams: 8.5 }]);
+  assert.deepEqual(found.empty.filaments, [{ type: "PLA", color: "#00AE42", grams: 5 }]);
+  // Better no numbers than only some of them.
+  for (const name of ["none", "partly", "odd"]) assert.deepEqual([found[name].seconds > 0, "filaments" in found[name]], [true, false], name);
+});
+test("the plates of a figure say how many grams of each colour they use", async () => {
+  const good = { type: "PLA", color: "#00ae42", grams: 1.004 }, base = "versions/prints/" + "3".repeat(64);
+  const lists = [[good, { ...good, grams: 2 }, { type: "TPU", color: "#8A9097FF", grams: 3.5 }], undefined, [], "PLA", [null], [good, { ...good, color: "red" }], [{ ...good, color: ["#00AE42"] }], [{ ...good, grams: "5" }], [{ ...good, grams: -1 }], [{ ...good, type: "" }]];
+  await s.put(base + ".3mf", "x"); await s.put(base + ".png", "x");
+  await s.put(base + ".json", JSON.stringify({ name: "f.3mf", at: 1, title: "手辦", figure: true, label: "grams", colors: [], plates: lists.map((filaments, i) => ({ name: `p${i}`, seconds: 60, filaments })) }));
+  const { plates } = (await s.models()).models.find((m) => m.label === "grams");
+  assert.deepEqual(plates, lists.map((_, i) => ({ name: `p${i}`, seconds: 60, ...(i === 0 && { filaments: [{ type: "PLA", color: "#00AE42", grams: 3 }, { type: "TPU", color: "#8A9097", grams: 3.5 }] }) })));
+});
 test("model-tasks knows the folders of the page it writes for", async () => {
   const add = async (rel, names, env = {}) => {
     if (names !== null) await s.put(`${rel}/names.json`, names); else await s.put(`${rel}/keep`, "");
