@@ -3,6 +3,7 @@ on:
   push:
     branches: ["**"]
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -10,15 +11,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            chrome: /usr/bin/google-chrome
-            openscad: /usr/bin/openscad
-          - os: macos-latest
-            chrome: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
-            openscad: /opt/homebrew/bin/openscad
-          - os: windows-latest
-            chrome: C:\Program Files\Google\Chrome\Application\chrome.exe
+        # GitHub is sometimes out of Macs, and a job that never gets a machine fails the whole run. So a push is tested on Linux and
+        # Windows only, and the tests on macOS start by hand: gh workflow run test.yml --ref <branch>. Run npm test on a Mac before you push.
+        include: >-
+          ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[
+          { "os": "macos-latest", "chrome": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "openscad": "/opt/homebrew/bin/openscad" }
+          ]' || '[
+          { "os": "ubuntu-latest", "chrome": "/usr/bin/google-chrome", "openscad": "/usr/bin/openscad" },
+          { "os": "windows-latest", "chrome": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" }
+          ]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
