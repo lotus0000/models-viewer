@@ -246,6 +246,12 @@ test("the command", { skip, concurrency: AT_ONCE }, async (t) => {
       assert.equal(r.code, mac ? 0 : 1, r.wrong);
       if (!mac) assert.match(r.wrong, /^Google Chrome did not start: it was ended by SIGKILL\n$/);
       clean(r);
+      // One that is refused every time: the message says what it may be, and that only on a Mac.
+      await writeFile(fake, "#!/bin/sh\nkill -KILL $$\n", { mode: 0o755 });
+      const never = await command([file, "--view", "iso"], { CHROME: fake });
+      assert.equal(never.code, 1);
+      assert.equal(never.wrong, `Google Chrome did not start: it was ended by SIGKILL${mac ? ". Chrome may be updating itself; if so, it works again in a minute" : ""}\n`);
+      clean(never);
     }),
     t.test("a Chrome that ends after its first answers is noticed at once", async () => {
       // It answers everything, never has a page, and ends.

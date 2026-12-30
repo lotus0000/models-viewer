@@ -131,7 +131,7 @@ export async function takePictures({ model, views = [], cuts = [], at, radius, a
     const p = programs.at(-1);
     await Promise.race([p?.over, pause(1000)]); // its last words may still be on the way
     const how = late ? "" : p?.signalCode ? `it was ended by ${p.signalCode}` : p?.exitCode ? `it ended with code ${p.exitCode}` : "", said = (p?.said || "").trim().split("\n").at(-1).slice(0, 300);
-    return [how || e.message.trim().split("\n")[0], said, !late && process.platform === "darwin" && p?.signalCode === "SIGKILL" && "macOS does this while Chrome updates itself; try again in a minute"].filter(Boolean).join(". ");
+    return [how || e.message.trim().split("\n")[0], said, !late && process.platform === "darwin" && p?.signalCode === "SIGKILL" && "Chrome may be updating itself; if so, it works again in a minute"].filter(Boolean).join(". ");
   };
   const goOn = () => { if (over) throw new Problem("stopped"); }; // nothing new starts once the cleaning has begun
   const stopped = AbortSignal.any([AbortSignal.timeout(300000), ...(signal ? [signal] : [])]);
