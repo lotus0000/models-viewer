@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -161,6 +162,16 @@ test("pictures", { skip, concurrency: AT_ONCE }, async (t) => {
       await refused(shoot("hollow", { apart: true }), /one part/);
       await refused(takePictures({ model: "hollow", url: "http://127.0.0.1:9" }), /not running/);
     }),
+    t.test("when Chrome loses the graphics card there is an error, not an empty picture", async () => {
+      // The same page, but the card gives up at the second view.
+      const lose = "\n;{ const { renderer } = window.viewer, real = renderer.setSize; let n = 0; renderer.setSize = function (...a) { if (++n === 2) renderer.getContext().getExtension('WEBGL_lose_context').loseContext(); return real.apply(this, a); }; }";
+      const between = createServer(async (q, a) => {
+        const r = await fetch(s.url + q.url), body = Buffer.from(await r.arrayBuffer()), app = q.url.startsWith("/app.js");
+        a.writeHead(r.status, { "content-type": r.headers.get("content-type") || "" }).end(app ? body + lose : body);
+      });
+      await new Promise((r) => between.listen(0, "127.0.0.1", r));
+      try { await refused(shoot("hollow", { url: `http://127.0.0.1:${between.address().port}`, views: ["front", "right"] }), /lost its connection to the graphics card/); } finally { between.closeAllConnections(); between.close(); }
+    }),
   ]);
 });
 
@@ -216,17 +227,49 @@ test("the command", { skip, concurrency: AT_ONCE }, async (t) => {
         clean(r);
       }));
     }),
-    t.test("a Chrome that ends while it starts is started once more on a Mac, and then it is said", async () => {
+    t.test("a Chrome that ends while it starts is started once more on a Mac, and then it is said why", async () => {
       const fake = path.join(dir, "chrome"), count = path.join(dir, "starts"), mac = process.platform === "darwin";
-      const ends = async (times) => { await rm(count, { force: true }); await writeFile(fake, `#!/bin/sh\necho x >> "${count}"\n[ $(wc -l < "${count}") -gt ${times} ] || kill -ABRT $$\nexec "${chrome}" "$@"\n`, { mode: 0o755 }); return command([file, "--view", "iso"], { CHROME: fake }); };
+      const ends = async (times) => { await rm(count, { force: true }); await writeFile(fake, `#!/bin/sh\necho x >> "${count}"\n[ $(wc -l < "${count}") -gt ${times} ] || { echo "its last words" >&2; kill -ABRT $$; }\nexec "${chrome}" "$@"\n`, { mode: 0o755 }); return command([file, "--view", "iso"], { CHROME: fake }); };
       const once = await ends(1);
       assert.equal(once.code, mac ? 0 : 1, once.wrong);
       clean(once);
       const always = await ends(9);
       assert.equal(always.code, 1);
-      assert.match(always.wrong, /^Google Chrome did not start: .*\n$/);
+      assert.match(always.wrong, /^Google Chrome did not start: it was ended by SIGABRT\. its last words\n$/);
       assert.equal((await readFile(count, "utf8")).length, mac ? 4 : 2);
       clean(always);
+    }),
+    t.test("a Chrome that macOS refuses while it is updated is started again when that is over", async () => {
+      const fake = path.join(dir, "chrome in an update"), first = path.join(dir, "first start"), mac = process.platform === "darwin"; // refused for one to two seconds
+      await writeFile(fake, `#!/bin/sh\n[ -e "${first}" ] || date +%s > "${first}"\n[ $(($(date +%s) - $(cat "${first}"))) -ge 2 ] || kill -KILL $$\nexec "${chrome}" "$@"\n`, { mode: 0o755 });
+      const r = await command([file, "--view", "iso"], { CHROME: fake });
+      assert.equal(r.code, mac ? 0 : 1, r.wrong);
+      if (!mac) assert.match(r.wrong, /^Google Chrome did not start: it was ended by SIGKILL\n$/);
+      clean(r);
+    }),
+    t.test("a Chrome that ends after its first answers is noticed at once", async () => {
+      // It answers everything, never has a page, and ends.
+      const talks = path.join(dir, "answers.mjs"), fake = path.join(dir, "chrome without a page");
+      await writeFile(talks, `import { writeSync } from "node:fs";
+        import { Socket } from "node:net";
+        let text = "";
+        new Socket({ fd: 3 }).on("data", (d) => {
+          text += d;
+          for (let i; (i = text.indexOf("\\0")) >= 0; text = text.slice(i + 1)) writeSync(4, JSON.stringify({ id: JSON.parse(text.slice(0, i)).id, result: { browserContextIds: [], targetInfos: [] } }) + "\\0");
+          setTimeout(() => process.exit(7), 700);
+        });`);
+      await writeFile(fake, `#!/bin/sh\nexec "${process.execPath}" "${talks}" "$@"\n`, { mode: 0o755 });
+      const started = Date.now(), r = await command([file], { CHROME: fake });
+      assert.match(r.wrong, /^Google Chrome did not start: it ended with code 7\n$/);
+      assert.ok(Date.now() - started < 30000);
+      clean(r);
+    }),
+    t.test("a helper of Chrome that outlives it is ended too", async () => {
+      const fake = path.join(dir, "chrome with a slow helper");
+      await writeFile(fake, `#!/bin/sh\nsh -c 'sleep 30; :' helper "$@" 3<&- 4>&- > /dev/null 2>&1 &\nexec "${chrome}" "$@"\n`, { mode: 0o755 });
+      const r = await command([file, "--view", "iso"], { CHROME: fake });
+      assert.equal(r.code, 0, r.wrong);
+      clean(r);
     }),
     t.test("a Chrome that can't draw says so, and at once", async () => {
       const fake = path.join(dir, "chrome without WebGL");

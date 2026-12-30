@@ -1,9 +1,11 @@
 // Pictures of a model for an AI. `model-tasks shot` and the MCP server use it.
 // The page draws them, in a hidden Chrome with a profile of its own that is thrown away afterwards.
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { constants, existsSync, readdirSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import { wholeStl } from "./mesh.mjs";
 import { serve } from "./serve.mjs";
 import { drawInPage } from "./shot-page.mjs";
@@ -20,8 +22,9 @@ const ENGLISH = {
 /** For every Chrome that is started here. A running Chrome keeps a second copy of itself in a temporary folder on a Mac, with the
  *  same program file. macOS can take that for the program of a Chrome that is just starting, and refuse to start it when the copy
  *  is only half there: "Target closed". So the hidden ones make no copy. Without a graphics card Chrome draws in software only when it is told that
- *  it may; with one it still uses the card. Linux on GitHub does not allow Chrome's sandbox. */
-export const CHROME_ARGS = ["--disable-features=MacAppCodeSignClone", "--enable-unsafe-swiftshader", ...(process.env.CI && process.platform === "linux" ? ["--no-sandbox"] : [])];
+ *  it may; with one it still uses the card. Linux on GitHub does not allow Chrome's sandbox. The Macs there have a
+ *  make-believe graphics card that Chrome loses now and then ("Context was lost"), so on them it draws in software. */
+export const CHROME_ARGS = ["--disable-features=MacAppCodeSignClone", "--enable-unsafe-swiftshader", ...(!process.env.CI ? [] : { linux: ["--no-sandbox"], darwin: ["--use-angle=swiftshader"] }[process.platform] || [])];
 /** The one CHROME names; or chrome-headless-shell, which on a Mac never shows in the Dock, where @puppeteer/browsers keeps it, the
  *  newest first; or Chrome or Chromium where it is usually installed. */
 export function findChrome(env = process.env, system = process.platform) {
@@ -37,6 +40,14 @@ export function findChrome(env = process.env, system = process.platform) {
     : system === "win32" ? [env.ProgramFiles || "C:\\Program Files", env["ProgramFiles(x86)"], env.LOCALAPPDATA].filter(Boolean).map((d) => path.join(d, "Google\\Chrome\\Application\\chrome.exe"))
     : (env.PATH || "").split(path.delimiter).flatMap((d) => ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"].map((n) => path.join(d, n)));
   return places.find((f) => existsSync(f)) || places[0];
+}
+// Chrome's helpers, such as the one for the network, can outlive it for a moment. They are in one group with it, except on Windows.
+async function ended({ pid }) {
+  if (!pid || process.platform === "win32") return;
+  for (let i = 0; i < 200; i++) {
+    try { process.kill(-pid, "SIGKILL"); } catch { return; } // none left
+    await pause(10);
+  }
 }
 // Something the person or AI who asked can put right. The message says how.
 export class Problem extends Error {}
@@ -104,18 +115,42 @@ export async function takePictures({ model, views = [], cuts = [], at, radius, a
   const { default: puppeteer, TimeoutError } = await import("puppeteer-core").catch(() => { throw new Problem(`puppeteer-core is missing; run "npm install" in ${import.meta.dirname}`); });
 
   const work = await mkdtemp(path.join(tmpdir(), "model-shot-work-"));
-  let site, browser, over = false; // promises, so that what is still starting is stopped too
+  let site, browser, open = false, over = false; // promises, so that what is still starting is stopped too
+  // puppeteer keeps the program to itself when Chrome does not get as far as answering. Here is every one that was started, with what it says.
+  const profile = path.join(work, "profile"), programs = [], giveUp = new AbortController();
+  let gone; // called when the program ends
+  const seen = ({ process: p }) => process.nextTick(() => {
+    if (!p.spawnargs?.includes(`--user-data-dir=${profile}`)) return;
+    programs.push(p);
+    p.over = new Promise((r) => p.once("close", r));
+    p.once("exit", () => gone?.());
+    p.stderr?.on("data", (d) => { p.said = ((p.said || "") + d).slice(-4000); });
+  });
+  subscribe("child_process", seen);
+  const why = async (e, late) => {
+    const p = programs.at(-1);
+    await Promise.race([p?.over, pause(1000)]); // its last words may still be on the way
+    const how = late ? "" : p?.signalCode ? `it was ended by ${p.signalCode}` : p?.exitCode ? `it ended with code ${p.exitCode}` : "", said = (p?.said || "").trim().split("\n").at(-1).slice(0, 300);
+    return [how || e.message.trim().split("\n")[0], said, !late && process.platform === "darwin" && p?.signalCode === "SIGKILL" && "macOS does this while Chrome updates itself; try again in a minute"].filter(Boolean).join(". ");
+  };
   const goOn = () => { if (over) throw new Problem("stopped"); }; // nothing new starts once the cleaning has begun
   const stopped = AbortSignal.any([AbortSignal.timeout(300000), ...(signal ? [signal] : [])]);
   const aborted = new Promise((_, no) => stopped.addEventListener("abort", () => no(signal?.aborted ? signal.reason : new Problem("gave up after 5 minutes")), { once: true }));
   const job = async () => {
-    const start = () => puppeteer.launch({ executablePath: chrome, headless: true, pipe: true, timeout: 60000, protocolTimeout: 300000, userDataDir: path.join(work, "profile"), args: CHROME_ARGS, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
-    // The Chrome of the person at the Mac still makes such a copy when it starts. That can end ours before it answers, so ours is started once more.
-    const launched = () => (goOn(), browser = start().catch((e) => {
+    // puppeteer does not notice when Chrome ends between its first answer and its first page, and would wait for the whole minute.
+    const start = () => new Promise((ok, no) => {
+      gone = () => no(new Error("it closed while it was starting"));
+      puppeteer.launch({ executablePath: chrome, headless: true, pipe: true, timeout: 60000, protocolTimeout: 300000, userDataDir: profile, args: CHROME_ARGS, signal: giveUp.signal, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false }).then(ok, no);
+    });
+    // Chrome updates itself on a Mac. While its files are exchanged, which was seen to take a second and a half, macOS ends every Chrome that
+    // starts. Another one that starts can end ours too, with the copy it makes. So ours is started once more, when that is over.
+    const launched = () => (goOn(), browser = start().catch(async (e) => {
       if (process.platform !== "darwin" || e instanceof TimeoutError) throw e;
       goOn();
+      await pause(3000, null, { signal: giveUp.signal }).catch(() => {});
+      goOn();
       return start();
-    }).catch((e) => { throw e instanceof Problem ? e : new Problem(`Google Chrome did not start: ${e.message.trim().split("\n")[0]}`); }));
+    }).then((b) => { open = true; return b; }, async (e) => { throw e instanceof Problem ? e : new Problem(`Google Chrome did not start: ${await why(e, over || e instanceof TimeoutError)}`); }));
     let hit, names = {};
     if (isFile) {
       launched().catch(() => {}); // both take a moment, so start them together
@@ -168,7 +203,10 @@ export async function takePictures({ model, views = [], cuts = [], at, radius, a
       await b.close().catch(() => p?.kill("SIGKILL"));
       clearTimeout(late);
     };
+    if (!open) giveUp.abort(); // one that is still starting may take a minute to answer
     await Promise.all([browser?.then(close, () => {}), site?.then((s) => s.stop(), () => {})]);
+    unsubscribe("child_process", seen);
+    await Promise.all(programs.map(ended));
     await Promise.race([working.catch(() => {}), new Promise((r) => setTimeout(r, 2000))]); // it may still be writing there
     await rm(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }

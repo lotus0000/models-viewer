@@ -35,8 +35,20 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y openscad
       - if: runner.os == 'macOS'
         run: brew install --cask openscad@snapshot && sudo xattr -dr com.apple.quarantine /Applications/OpenSCAD*.app
+      # A minute or two after its first start, Chrome on these Macs exchanges itself for a newer one, and macOS ends every Chrome that
+      # starts meanwhile. Google's setting for "no updates" is not followed here, so a file takes the place of the updater's folder.
+      - if: runner.os == 'macOS'
+        run: |
+          for d in "$HOME/Library/Application Support/Google" "/Library/Application Support/Google"; do
+            sudo mkdir -p "$d"
+            sudo rm -rf "$d/GoogleUpdater"
+            sudo touch "$d/GoogleUpdater"
+          done
+          "$CHROME" --version
       - if: runner.os != 'Windows'
         run: npm test
+      - if: always() && runner.os == 'macOS'
+        run: '"$CHROME" --version'
       # The other tests start the page in a way that was never tried on Windows.
       - if: runner.os == 'Windows'
         run: node --test test/unit.test.mjs test/cli.test.mjs test/tasks.test.mjs

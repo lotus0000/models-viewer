@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -176,4 +176,15 @@ test("a cancelled picture is not answered, and nothing stays behind", { skip: no
   assert.equal(await c.end(), 0); // while a browser is open
   assert.deepEqual(c.stray, []);
   assert.deepEqual((await readdir(path.join(dir, "i"))).filter((f) => /^model/.test(f)), []);
+});
+test("nothing stays behind when it ends while Chrome is still starting", { skip: process.platform === "win32" }, async () => {
+  const slow = await put("chrome that never answers", "#!/bin/sh\nwhile :; do sleep 1; done\n");
+  await chmod(slow, 0o755);
+  const c = await client("j", ["--demo"], { env: { CHROME: slow } }), home = path.join(dir, "j");
+  const running = () => execFileSync("ps", ["-axo", "command"], { encoding: "utf8", maxBuffer: 1e8 }).split("\n").filter((l) => l.includes(slow) && l.includes(home));
+  c.raw(JSON.stringify({ jsonrpc: "2.0", id: "never", method: "tools/call", params: { name: "look_at_model", arguments: { model: "back" } } }));
+  while (!running().length) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(await c.end(), 0);
+  assert.deepEqual(running(), []);
+  assert.deepEqual((await readdir(home)).filter((f) => /^model/.test(f)), []);
 });

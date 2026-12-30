@@ -6,6 +6,8 @@ export async function drawInPage({ id, name, views, cuts, at, radius, apart, pos
   const PAPER = "#eef1f4", DARK = "#1d2733", INK = "#e6197f", FONT = "-apple-system, 'PingFang TC', sans-serif", FINE = 2; // drawn twice as large, then shrunk
   const t = (zh, values = {}) => (words[zh] ?? zh).replace(/\{(\w+)\}/g, (_, k) => values[k]); // words: the English, or nothing
   const fail = (problem) => ({ problem });
+  let lost = false; // the graphics card or its driver gave up; what is drawn after that is empty
+  renderer.domElement.addEventListener("webglcontextlost", () => { lost = true; });
   const round = (n, digits = 2) => String(Number(n.toFixed(digits)) || 0);
 
   const m = v.models.find((x) => x.id === id);
@@ -186,6 +188,7 @@ export async function drawInPage({ id, name, views, cuts, at, radius, apart, pos
     const f = new Float32Array(W * H * 4);
     renderer.readRenderTargetPixels(map, 0, 0, W, H, f);
     renderer.setRenderTarget(null);
+    lost ||= renderer.getContext().isContextLost(); // reading waited for the card, so this is up to date
     map.dispose();
     scene.overrideMaterial = null;
     for (const c of hidden) c.visible = true;
@@ -356,5 +359,6 @@ export async function drawInPage({ id, name, views, cuts, at, radius, apart, pos
   }
   if (!cuts.length) for (const name of views) add([name, ...tag], at ? t("{view}，以標記點為中心", { view: name }) : name, single(name, VIEWS[name]));
   if (!cuts.length && !views.length && at) add(tag, t("以標記點為中心"), single("", bestView()));
+  if (lost) return fail("Chrome lost its connection to the graphics card while it drew, so the picture would be empty; try again");
   return { facts, notes, pictures };
 }

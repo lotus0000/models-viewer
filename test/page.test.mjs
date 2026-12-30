@@ -266,7 +266,11 @@ test("a figure comes apart, and a click names the part in all its colours", { sk
   await page.click("[data-v=top]");
   const together = await names();
   assert.ok(together.has("｜左塊 · 第 1 盤") && together.has("｜右塊 · 第 2 盤"), [...together].join());
-  const shot = async () => { await frames(); const { x, y, width, height } = await (await page.$("canvas")).boundingBox(); return page.screenshot({ encoding: "base64", clip: { x, y: y + 70, width, height: height - 270 } }); }; // only the model: the controls over it are not drawn the same every time
+  // The whole canvas without what lies over it. The soft shadows of the controls are not the same to the last bit every time, and they reach far.
+  const shot = async () => {
+    const bare = await page.addStyleTag({ content: "main > :not(canvas, #overlay) { opacity: 0 !important; transition: none !important }" });
+    try { return await canvasOf(); } finally { await bare.evaluate((e) => e.remove()); }
+  };
   const before = await shot();
   await page.click("#apart");
   assert.equal(await pressed("#apart"), "true");
