@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { after, before, test } from "node:test";
-import puppeteer from "puppeteer-core";
-import { CHROME_ARGS, findChrome } from "../shot.mjs";
+import { findChrome } from "../shot.mjs";
+import { openPage, startChrome } from "./browser.mjs";
 import { box, design, site } from "./site.mjs";
 
 const chrome = findChrome();
@@ -14,7 +14,7 @@ const frames = (p = page) => p.evaluate(() => new Promise((r) => requestAnimatio
 const settle = async (ms = 150, p = page) => { await new Promise((r) => setTimeout(r, ms)); await frames(p); };
 const canvasOf = async (p = page) => { await frames(p); return (await p.$("canvas")).screenshot({ encoding: "base64" }); };
 const text = (sel) => page.$eval(sel, (e) => e.textContent);
-const until = (f, ...args) => page.waitForFunction(f, { timeout: 8000, polling: 50 }, ...args);
+const until = (f, ...args) => page.waitForFunction(f, {}, ...args);
 const refresh = async () => { await until(() => !document.querySelector("#refresh").disabled); await page.click("#refresh"); }; // it rests for a moment after each use
 const shows = (words) => until((w) => document.querySelector("#info").textContent.includes(w), words);
 const choose = (name) => page.evaluate((n) => [...document.querySelectorAll("#list button")].find((b) => b.innerText.startsWith(n)).click(), name);
@@ -31,7 +31,7 @@ async function drawn(p = page) {
   }, png);
 }
 async function visit(viewport) {
-  const p = await (await browser.createBrowserContext()).newPage();
+  const p = await openPage(browser);
   await p.setViewport(viewport);
   p.on("pageerror", (e) => problems.push(e.message));
   await p.evaluateOnNewDocument(() => { window.timers = 0; const real = window.setInterval; window.setInterval = (...a) => { window.timers++; return real(...a); }; });
@@ -42,7 +42,7 @@ async function visit(viewport) {
 before(async () => {
   if (skip) return;
   s = await site();
-  browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ["--use-angle=swiftshader", ...CHROME_ARGS] });
+  browser = await startChrome();
   page = await visit({ width: 1200, height: 800 });
 });
 after(async () => { await browser?.close(); await s?.close(); });
@@ -513,7 +513,7 @@ test("on a phone the details start closed and nothing sticks out", { skip }, asy
 test("settings change the language and the unit, and can be reset", { skip }, async () => {
   const p = await visit({ width: 1200, height: 800 }), words = (sel) => p.$eval(sel, (e) => e.textContent);
   const pick = async (sel, value) => { await Promise.all([p.waitForNavigation({ waitUntil: "networkidle0" }), p.select(sel, value)]); await p.waitForSelector("#settings[open]"); };
-  const details = (re) => p.waitForFunction((r) => new RegExp(r).test(document.querySelector("#info").textContent), { timeout: 8000 }, re);
+  const details = (re) => p.waitForFunction((r) => new RegExp(r).test(document.querySelector("#info").textContent), {}, re);
   await p.evaluate(() => [...document.querySelectorAll("#list button")].find((b) => b.innerText.startsWith("block")).click());
   await details("block.*長 2\\.00 × 寬 2\\.00 × 高 1\\.00 cm");
   await p.click("#settingsbtn");
@@ -576,7 +576,7 @@ test("each model keeps its own preview colour", { skip }, async () => {
     await p.waitForFunction((n) => {
       const b = [...document.querySelectorAll("#list button")].find((x) => x.getAttribute("aria-current") === "true");
       return Boolean(b && b.textContent.startsWith(n) && !document.querySelector("#info").classList.contains("busy") && /長 |Length /.test(document.querySelector("#info").textContent));
-    }, { timeout: 8000 }, name);
+    }, {}, name);
   };
   await openNamed("base");
   await openColours();
@@ -650,7 +650,7 @@ test("an assembly keeps each part colour, including white, and follows the selec
     await p.waitForFunction((n) => {
       const b = [...document.querySelectorAll("#list button")].find((x) => x.getAttribute("aria-current") === "true");
       return Boolean(b && b.textContent.startsWith(n) && !document.querySelector("#info").classList.contains("busy") && /長 |Length /.test(document.querySelector("#info").textContent));
-    }, { timeout: 8000 }, name);
+    }, {}, name);
   };
   const paint = async (hex) => {
     await openColours();

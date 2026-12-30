@@ -7,10 +7,10 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import puppeteer from "puppeteer-core";
 import { meshProblem, volume } from "../tune.mjs";
 import { pack } from "../mesh.mjs";
-import { CHROME_ARGS, findChrome } from "../shot.mjs";
+import { findChrome } from "../shot.mjs";
+import { openPage, startChrome } from "./browser.mjs";
 import { box, sliced } from "./site.mjs";
 
 const HERE = path.join(import.meta.dirname, ".."), CLI = path.join(HERE, "cli.mjs");
@@ -145,15 +145,22 @@ test("the example has an assembly, sizes to change, an older version and a marke
 });
 test("the page follows the browser's language until another one is chosen", { skip: !existsSync(chrome) && "Chrome is not installed" }, async () => {
   const s = await start(["one"], { own: path.join(dir, "home6") });
-  const browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ["--use-angle=swiftshader", ...CHROME_ARGS] });
+  const browser = await startChrome();
   try {
     for (const [language, chosen, title] of [["de-DE", null, "My 3D models"], ["zh-TW", null, "我的 3D 模型"], ["zh-TW", "en", "My 3D models"], ["en-GB", "zh", "我的 3D 模型"]]) {
-      const page = await (await browser.createBrowserContext()).newPage();
+      const page = await openPage(browser);
       await page.evaluateOnNewDocument((l, c) => { Object.defineProperty(navigator, "language", { get: () => l }); if (c) localStorage.setItem("lang", c); }, language, chosen);
       await page.goto(s.url);
-      await page.waitForFunction((x) => document.title === x, { timeout: 8000 }, title);
-      await page.waitForFunction(() => document.querySelector("#list button"), { timeout: 8000 });
+      await page.waitForFunction((x) => document.title === x, {}, title);
+      await page.waitForFunction(() => document.querySelector("#list button"));
     }
+    // A wait that fails says why: here the page has no 3D and never gets as far as its list.
+    const broken = await openPage(browser), failed = new Promise((r) => broken.once("pageerror", r));
+    await broken.evaluateOnNewDocument(() => { HTMLCanvasElement.prototype.getContext = () => null; });
+    await broken.goto(s.url);
+    await failed;
+    broken.setDefaultTimeout(500);
+    await assert.rejects(broken.waitForFunction(() => document.querySelector("#list button")), /waitForFunction failed after .*\nIt waited for: .*#list button.*\nThe page: .*0 models in the list.*\nIts errors: .*WebGL/);
   } finally { await browser.close(); }
 });
 test("the package holds what it needs, and not the author's settings", () => {
