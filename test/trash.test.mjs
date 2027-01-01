@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
-import { contentsOf, daysOf, describe, dueAt, erase, Finder, inspect, readBin, seal, Stay } from "../trash.mjs";
+import { contentsOf, daysOf, describe, dueAt, erase, Finder, gitOf, inspect, readBin, seal, Stay } from "../trash.mjs";
 import { serve } from "../serve.mjs";
 import { box, sliced } from "./site.mjs";
 
@@ -409,8 +409,26 @@ test("putting back wins until the first file is deleted", async () => {
   assert.equal(erase(file, "x", entry, await look(), (p) => log.push(p)), true);
   assert.deepEqual([log.map((p) => path.relative(dir, p)), readBin(file).entries], [["projects/p/one.step", "projects/p/one.stl", "projects/p"], {}]);
 });
+// Git with nothing inherited: in a git hook GIT_DIR names the repository of this program, and then even `git init` in another folder changes that one.
+function git(cwd, ...args) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
+  const run = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", ...a], { cwd: safe(cwd), env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  let repo = null;
+  try { repo = run("rev-parse", "--absolute-git-dir").trim(); } catch { /* none yet */ }
+  if (repo) safe(realpathSync(repo)); else assert.equal(args[0], "init");
+  return run(...args);
+}
+test("git is asked about the repository of the file, also when this runs in a hook of another one", async () => {
+  for (const d of ["mine", "other"]) { put(`projects/${d}/${d}.scad`, "cube(1);"); git(at("projects/" + d), "init"); git(at("projects/" + d), "add", "."); git(at("projects/" + d), "commit", "-m", "x"); }
+  const set = { GIT_DIR: at("projects/other/.git"), GIT_WORK_TREE: at("projects/other"), GIT_INDEX_FILE: at("projects/other/.git/index") }, before = Object.fromEntries(Object.keys(set).map((k) => [k, process.env[k]]));
+  try {
+    Object.assign(process.env, set);
+    assert.equal(await gitOf(at("projects/mine/mine.scad"), false), "saved");
+    git(at("projects/mine"), "commit", "--allow-empty", "-m", "y");
+  } finally { for (const [k, v] of Object.entries(before)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  assert.deepEqual(["mine", "other"].map((d) => git(at("projects/" + d), "log", "--oneline").trim().split("\n").length), [2, 1]);
+});
 test("a repository that is nowhere else is called the only copy, and git itself is left alone", async () => {
-  const git = (cwd, ...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", ...a], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   put("projects/p/one.stl", box(5, 5, 5)); put("projects/p/one.scad", "cube(1);"); git(at("projects/p"), "init"); git(at("projects/p"), "add", "one.scad"); git(at("projects/p"), "commit", "-m", "x");
   await open({ trashDays: 3, trashSources: { "p/one.stl": "p" } });
   let plan = await planOf(await model("one.stl"));

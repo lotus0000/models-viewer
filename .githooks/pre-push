@@ -1,3 +1,5 @@
 #!/bin/sh
 # Every push runs the tests first. Turn on once with: git config core.hooksPath .githooks
+# Git tells a hook which repository it is for (GIT_DIR and others). A test that uses git would then change this one, so they go first.
+for name in $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$name"; done
 exec npm test --silent

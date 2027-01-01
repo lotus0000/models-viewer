@@ -290,7 +290,9 @@ export async function contentsOf(dir, hashes = true) {
 export const digestOf = ({ files, dirs }) => createHash("sha256").update(JSON.stringify([files.filter((f) => f.hash).map((f) => [f.rel, f.hash]), dirs])).digest("hex");
 
 // Git: what is known about a path. Only reads, and does not even refresh the index.
-const git = async (dir, ...args) => (await run("git", ["-c", "core.fsmonitor=false", "-C", dir, ...args], { encoding: "utf8", maxBuffer: 5e7, timeout: 20000, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } })).stdout;
+// A git hook, for one, sets GIT_DIR and others, and then every git command is about that repository, wherever it is started.
+const plainEnv = () => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k))), GIT_OPTIONAL_LOCKS: "0" });
+const git = async (dir, ...args) => (await run("git", ["-c", "core.fsmonitor=false", "-C", dir, ...args], { encoding: "utf8", maxBuffer: 5e7, timeout: 20000, env: plainEnv() })).stdout;
 function repoOf(p) { for (let d = p; ; d = path.dirname(d)) { if (look(path.join(d, ".git"))) return d; if (path.dirname(d) === d) return null; } }
 /** "": not in git. "saved": git has it as it is now. "unsaved": in a repository, but git does not have this content. "only": a repository whose history is nowhere else. */
 export async function gitOf(p, folder, cache = new Map()) {
