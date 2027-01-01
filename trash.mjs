@@ -73,7 +73,7 @@ const beside = (name, stem) => name.startsWith(stem) && /^(\.[A-Za-z0-9]{1,8}|\.
  *  roots: the folders with models. stores: folders in which the page keeps prints and versions. folders: others that the settings allow.
  *  never: this program, its data and the home folder. skip: names of folders that are not looked into. scads: every design that is known. */
 export class Finder {
-  constructor(world) { this.world = world; this.texts = new Map(); this.listings = new Map(); this.sets = new Map(); this.needed = new Map(); this.origins = new Map(); this.unread = []; }
+  constructor(world) { this.world = world; this.texts = new Map(); this.listings = new Map(); this.sets = new Map(); this.needed = new Map(); this.origins = new Map(); this.reached = new Map(); this.unread = []; }
   text(file) {
     if (!this.texts.has(file)) {
       let text = "";
@@ -168,7 +168,29 @@ export class Finder {
   users(unit, others, p, folder) {
     const mine = this.belongs(unit), own = (f) => mine.has(f) || (folder && inside(f, p)) || unit.projects.some((d) => inside(f, d));
     const strangers = this.world.scads.filter((f) => !own(f) && this.madeFrom(f).some((q) => q === p || (folder && inside(q, p))));
-    return [...new Set([...others.map((o) => this.usedBy(o, p, folder)).filter(Boolean), ...strangers.map((f) => path.basename(f))])];
+    // What is left over in its own project counts only while that project has another model: with the last one everything goes.
+    const left = this.leftovers(unit, others, p, folder).filter((x) => !x.last).map((x) => x.file);
+    return [...new Set([...others.map((o) => this.usedBy(o, p, folder)).filter(Boolean), ...[...strangers, ...left].map((f) => path.basename(f))])];
+  }
+  // The designs and scripts in the projects of `unit` that belong to no model and use `p`. `last`: no other model is in that project.
+  leftovers(unit, others, p, folder) {
+    const mine = this.belongs(unit), found = [], files = folder ? this.listing(p) : [p];
+    for (const dir of unit.projects) for (const f of this.sources(dir)) {
+      if (mine.has(f) || f === p || (folder && inside(f, p)) || others.some((o) => this.belongs(o).has(f))) continue;
+      const names = SCRIPT.test(f) && files.some((q) => this.text(f).includes(path.basename(q)) && mentions(this.text(f), path.basename(q)));
+      if (names || this.reach(f, dir).some((q) => q === p || (folder && inside(q, p)))) found.push({ file: f, last: !others.some((o) => o.projects.includes(dir)) });
+    }
+    return found;
+  }
+  // Everything in its project that a design or script includes or names, step by step.
+  reach(file, dir) {
+    if (!this.reached.has(file)) {
+      const all = new Set([file]), todo = [file];
+      while (todo.length) { const f = todo.pop(); for (const q of [...this.parts(f), ...this.scripts(f, [dir])]) if (!all.has(q)) { all.add(q); todo.push(q); } }
+      all.delete(file);
+      this.reached.set(file, [...all]);
+    }
+    return this.reached.get(file);
   }
   madeFrom(file) {
     if (!this.origins.has(file)) this.origins.set(file, [...this.closure([file])].filter((f) => f !== file));
@@ -203,6 +225,10 @@ export class Finder {
     // A file in a folder that goes as a whole is not listed again.
     const whole = going.filter((x) => x.folder).map((x) => x.path), covered = (x) => whole.some((d) => inside(x.path, d));
     const kept = going.filter((x) => !covered(x) || x.why === "模型檔");
+    // A leftover that loses a file it uses is named, with that file.
+    const loses = new Map();
+    for (const x of kept) for (const { file } of this.leftovers(unit, others, x.path, Boolean(x.folder))) if (!covered({ path: file })) loses.set(file, [...(loses.get(file) || []), path.basename(x.path)]);
+    for (const [file, used] of loses) loose.push({ path: file, why: `用到會刪除的檔案：${used.join("、")}` });
     for (const dir of unit.copy ? [] : unit.projects) {
       const taken = new Set([...going, ...shared, ...loose].map((x) => x.path));
       for (const f of this.listing(dir)) {

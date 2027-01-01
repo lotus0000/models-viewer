@@ -261,6 +261,49 @@ test("a design that starts using a file during the days keeps it, and keeps ever
   assert.deepEqual((await later(0, () => !has("projects/d"))).deleted, []);
   assert.equal(has("projects/d"), false);
 });
+// The same, with a draft and a script in project a that belong to no model.
+const leftovers = () => { borrowed(); put("projects/a/one.png", "picture"); put("projects/a/draft.scad", "use <lib.scad>"); put("projects/a/pack.py", 'copy("one.png")'); };
+const second = () => { put("projects/a/two.stl", box(6, 6, 6)); put("projects/a/two.scad", "cube(6);"); };
+const kept = () => ["one.stl", "one.scad", "one.png", "lib.scad", "draft.scad", "pack.py"].filter((f) => has("projects/a/" + f));
+test("what is left over in a project keeps the files it uses while the project has another model", async () => {
+  leftovers(); second();
+  await open({ trashDays: 3 });
+  await remove(await model("two.stl")); // one in the bin counts as well
+  const plan = await remove(await model("one.stl"));
+  assert.deepEqual(plan.going.filter((x) => !x.version).map((x) => x.name).sort(), ["a/one.scad", "a/one.stl"]);
+  assert.deepEqual(plan.shared.map((x) => [x.name, x.by]).sort(), [["a/lib.scad", ["draft.scad"]], ["a/one.png", ["pack.py"]]]);
+  await back((await page()).deleted.find((x) => x.stem === "two").id);
+  assert.deepEqual((await later()).deleted, []);
+  assert.deepEqual(kept(), ["one.png", "lib.scad", "draft.scad", "pack.py"]);
+});
+test("with the last model of a project its files go, and the list says what is left without them", async () => {
+  leftovers();
+  await open({ trashDays: 3 });
+  const plan = await remove(await model("one.stl")), loose = Object.fromEntries(plan.loose.map((x) => [x.name, x.why]));
+  assert.deepEqual(plan.going.filter((x) => !x.version).map((x) => x.name).sort(), ["a/lib.scad", "a/one.png", "a/one.scad", "a/one.stl"]);
+  assert.deepEqual(plan.shared, []);
+  assert.deepEqual([loose["a/draft.scad"], loose["a/pack.py"]], ["用到會刪除的檔案：lib.scad", "用到會刪除的檔案：one.png"]);
+  assert.deepEqual((await later()).deleted, []);
+  assert.deepEqual(kept(), ["draft.scad", "pack.py"]);
+});
+test("a model that becomes the last one during the days takes what was listed as shared, and nothing that was not listed", async () => {
+  leftovers(); second();
+  await open({ trashDays: 3 });
+  const plan = await remove(await model("one.stl"));
+  assert.deepEqual(plan.shared.map((x) => x.name).sort(), ["a/lib.scad", "a/one.png"]);
+  rmSync(at("projects/a/two.stl")); put("projects/a/one.3mf", "new"); put("projects/a/new.scad", 'part = "one";');
+  assert.deepEqual((await later()).deleted, []);
+  assert.deepEqual(kept(), ["draft.scad", "pack.py"]);
+  for (const f of ["one.3mf", "new.scad", "two.scad"]) assert.ok(has("projects/a/" + f), f); // they would belong to it, or are left, but were never on the list
+});
+test("a model that is no longer the last one leaves what the rest of the project uses", async () => {
+  leftovers();
+  await open({ trashDays: 3 });
+  assert.deepEqual((await remove(await model("one.stl"))).shared, []);
+  second();
+  assert.deepEqual((await later()).deleted, []);
+  assert.deepEqual(kept(), ["one.png", "lib.scad", "draft.scad", "pack.py"]);
+});
 test("a folder with a file that a design elsewhere uses stays whole", async () => {
   put("projects/p2/solo.stl", box(3, 3, 3)); put("projects/cad/solo/part.scad", "cube(1);"); put("projects/cad/solo/deep/notes.txt", "n"); put("projects/b/draft.scad", "use <../cad/solo/part.scad>");
   await open({ trashDays: 3, trashSources: { "p2/solo.stl": "cad/solo" } });

@@ -489,7 +489,7 @@ async function planFor(hit) {
   if (hit.work) return { hits, plan: null, note: "檔案在 Lumina 作品庫，這裡不會刪" };
   const unit = await unitOf(hits, Boolean(hit.copy)), plan = await describe(look.plan(unit, await otherUnits(hits)));
   const kept = unit.own.filter((f) => !plan.going.some((x) => x.path === f));
-  if (!unit.own.length || kept.length || look.unread.length) return { hits, plan: null, note: look.unread.length ? "有資料夾讀不到，不能確定別的模型有沒有在用，所以不會刪檔案" : "模型檔不能刪，或別的模型還在用，所以不會刪檔案" };
+  if (!unit.own.length || kept.length || look.unread.length) return { hits, plan: null, note: look.unread.length ? "有資料夾讀不到，不能確定別的模型有沒有在用，所以不會刪檔案" : "模型檔不能刪，或還有別的模型或設計檔在用，所以不會刪檔案" };
   return { hits, plan, look };
 }
 // Short names for the owner: from the folder of projects on.
