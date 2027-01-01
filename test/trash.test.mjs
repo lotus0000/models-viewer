@@ -7,6 +7,7 @@ import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { contentsOf, daysOf, describe, dueAt, erase, Finder, gitOf, inspect, readBin, seal, Stay } from "../trash.mjs";
 import { serve } from "../serve.mjs";
+import { LIMIT } from "./browser.mjs";
 import { box, sliced } from "./site.mjs";
 
 const TEMP = realpathSync(tmpdir()), started = [], made = [];
@@ -25,18 +26,25 @@ const planOf = async (m) => (await fetch(`${s.url}/api/deleted/plan?id=${m.id}`)
 async function remove(m) { const plan = await planOf(m), r = await post("/api/deleted", { id: m.id, deleted: true, code: plan.code }); assert.equal(r.status, 200, await r.text()); return plan; }
 const back = (id) => post("/api/deleted", { id, deleted: false });
 const bin = () => JSON.parse(read("deleted.json"));
+// The server says when it has looked at every model whose time is over. Only then is it known what it did, and also what it did not do.
+let limit = LIMIT; // after one wait that took all of it something is broken, and the next ones are short
+async function looked(due) {
+  const began = Date.now(), end = /recycle bin: (?:first look finished, (\d+) due|files are never deleted)/;
+  while (!end.test(s.log())) {
+    if (Date.now() - began > limit) { const waited = limit; limit = 8000; assert.fail(`waited ${waited / 1000} s for the server to say that its first look at the recycle bin is finished (${due} due). It said:\n${s.log()}`); }
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.equal(Number(s.log().match(end)[1] ?? 0), due, "how many models the server found due");
+}
 // As if the days had passed: the entry says that it was deleted earlier. The server looks at the start.
-async function later(days = 3.01, done) {
+async function later(days = 3.01) {
   await s.stop();
-  const all = bin();
+  const all = bin(), { trashDays } = JSON.parse(read("config.json"));
   for (const e of Object.values(all.entries)) e.at -= days * 86400000;
   writeFileSync(at("deleted.json"), JSON.stringify(all));
+  const due = Object.values(all.entries).filter((e) => { const t = dueAt(e, trashDays); return t !== null && t <= Date.now(); }).length;
   await open();
-  const wrote = JSON.stringify(all);
-  for (let i = 0; i < 40; i++) { // until the first look has changed something, or has had time enough to
-    if (done ? done() : JSON.stringify(bin()) !== wrote) break;
-    await new Promise((r) => setTimeout(r, 25));
-  }
+  await looked(due);
   return page();
 }
 beforeEach(async () => {
@@ -192,7 +200,7 @@ test("a file that was built again, a new one, or a folder that changed is not de
   for (const f of ["projects/p/one.stl", "projects/p/one.step", "projects/p/parts/one.scad", "projects/p2/solo.stl", "projects/p3/q.stl", "worktrees/p3/w/q.stl"]) assert.ok(has(f), f);
   assert.ok(existsSync(out("sources/solo/a.py")) && existsSync(out("sources/solo/deep/new.txt")));
   rmSync(out("sources/solo/deep/new.txt")); // as it was: then it goes, the folder too
-  assert.deepEqual((await later(0, () => !has("projects/p2/solo.stl"))).deleted.map((x) => x.stem).sort(), ["one", "q"]);
+  assert.deepEqual((await later(0)).deleted.map((x) => x.stem).sort(), ["one", "q"]);
   assert.equal(existsSync(out("sources/solo")), false);
 });
 test("a declared folder goes as a whole when it is unchanged", async () => {
@@ -252,13 +260,13 @@ test("a design that starts using a file during the days keeps it, and keeps ever
   await remove(await model("solo.stl"));
   assert.ok(plan.going.some((x) => x.name === "a/lib.scad"));
   put("projects/b/draft.scad", "include <../a/lib.scad>"); put("projects/b/uses.scad", 'import("../d/solo.stl");');
-  const p = await later(3.01, () => !has("projects/a/one.stl") && Object.values(bin().entries).some((e) => e.stays));
+  const p = await later();
   assert.deepEqual([has("projects/a/one.stl"), has("projects/a/one.scad"), has("projects/a/lib.scad")], [false, false, true]);
   assert.deepEqual(p.deleted.map((x) => x.stem), ["solo"]);
   assert.match(p.deleted[0].note, /在用它的檔案：uses\.scad/);
   assert.ok(has("projects/d/solo.stl") && has("projects/d/solo.step"));
   rmSync(at("projects/b/uses.scad"));
-  assert.deepEqual((await later(0, () => !has("projects/d"))).deleted, []);
+  assert.deepEqual((await later(0)).deleted, []);
   assert.equal(has("projects/d"), false);
 });
 // The same, with a draft and a script in project a that belong to no model.
@@ -358,7 +366,7 @@ test("a missing drive or a damaged record deletes nothing and does not stop the 
     delete e.stays; spoil(e);
     writeFileSync(at("deleted.json"), JSON.stringify(all));
     await open();
-    await page(); await new Promise((r) => setTimeout(r, 300));
+    await looked(0); // it is never due
     assert.ok(has("projects/p/one.stl") && has("projects/p/one.step"), String(spoil));
   }
 });
@@ -382,8 +390,7 @@ test("no permission: everything stays together and is tried again", { skip: proc
     assert.match((await later()).deleted[0].note, /刪不掉/);
     for (const f of ["one.stl", "one.step", "parts/one.scad"]) assert.ok(has("projects/p/" + f), f);
   } finally { chmodSync(at("projects/p/parts"), 0o755); }
-  await s.stop(); await open();
-  for (let i = 0; i < 100 && has("projects/p/one.stl"); i++) await new Promise((r) => setTimeout(r, 50));
+  await later(0);
   assert.ok(!has("projects/p/one.stl") && !has("projects/p/parts/one.scad"));
 });
 test("putting back wins until the first file is deleted", async () => {

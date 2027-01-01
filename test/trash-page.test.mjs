@@ -15,7 +15,8 @@ before(async () => { if (!skip) [plain, timed, browser] = await Promise.all([sit
 after(async () => { await browser?.close(); await Promise.all([plain?.close(), timed?.close()]); });
 async function visit(s, viewport, { lang, hash = "" } = {}) {
   const p = await openPage(browser);
-  p.asked = [];
+  p.asked = []; p.sent = 0; // questions, and requests to delete or put back
+  p.on("request", (q) => { if (q.method() === "POST" && q.url().endsWith("/api/deleted")) p.sent++; });
   p.on("dialog", async (d) => { p.asked.push(d.message()); await (p.answer === false ? d.dismiss() : d.accept()); });
   p.on("pageerror", (e) => problems.push(e.message));
   await p.setViewport(viewport);
@@ -34,6 +35,9 @@ async function choose(p, name) {
 const press = (p, where, words) => p.evaluate((w, t) => [...document.querySelectorAll(w)].find((b) => b.textContent.includes(t)).click(), where, words);
 const listed = (p, n) => p.waitForFunction((k) => document.querySelectorAll("#list button").length === k, {}, n);
 
+// Deleted and done with: the list is shorter, the notice names the model (the last thing that happens), and no question is open.
+const deleted = (p, n, name) => p.waitForFunction((k, t) => document.querySelectorAll("#list button").length === k && !document.querySelector("#notice").hidden && document.querySelector("#notice").firstChild.data.endsWith(t) && !document.querySelector("#remove").open, {}, n, name);
+
 test("a model is deleted after one question, and the notice puts it back", { skip }, async () => {
   const file = path.join(plain.dir, "projects/demo/base.stl"), body = await readFile(file), p = await visit(plain, WIDE);
   assert.equal(await p.$eval("#binbtn", (b) => b.hidden), true);
@@ -42,13 +46,12 @@ test("a model is deleted after one question, and the notice puts it back", { ski
   p.answer = false;
   await p.click("#info .remove");
   await p.waitForFunction(() => !document.querySelector("#info .remove").disabled);
-  assert.equal((await names(p)).length, 4);
+  assert.deepEqual([(await names(p)).length, p.sent], [4, 0]);
   assert.match(p.asked[0], /把「demo｜base」移到回收區？\n檔案不會刪除，隨時可以放回。/);
   assert.doesNotMatch(p.asked[0], /天/);
   p.answer = true;
   await p.click("#info .remove");
-  await listed(p, 3);
-  await p.waitForFunction(() => document.querySelector("#notice").textContent.includes("已移到回收區：base"));
+  await deleted(p, 3, "已移到回收區：base");
   assert.ok(!(await names(p)).includes("base"));
   await p.waitForFunction(() => document.querySelector("#info summary") && !document.querySelector("#info").textContent.includes("base.stl"));
   assert.equal(await p.$eval("#binbtn", (b) => b.textContent), "回收區（1）");
@@ -63,11 +66,11 @@ test("the assembly goes without its parts, says which part was deleted, and the 
   const p = await visit(plain, WIDE);
   await choose(p, "lid");
   await p.click("#info .remove");
-  await listed(p, 3);
+  await deleted(p, 3, "lid");
   await choose(p, "組裝圖");
   await p.waitForFunction(() => document.querySelector("#info").textContent.includes("已刪除的零件沒有顯示：lid"));
   await p.click("#info .remove");
-  await listed(p, 2);
+  await deleted(p, 2, "組裝圖");
   assert.match(p.asked.at(-1), /零件會留著/);
   await p.click("#binbtn");
   assert.equal(await p.$$eval("#bin article", (a) => a.length), 2);
@@ -94,12 +97,11 @@ test("with days to keep, the whole list is shown first, and the bin shows the ti
   await shot(p, "wide-3-confirm-shared");
   await press(p, "#remove button", "取消");
   await choose(p, "block");
-  assert.equal((await names(p)).length, 4);
+  assert.deepEqual([(await names(p)).length, p.sent], [4, 0]);
   await p.click("#info .remove");
   await p.waitForFunction(() => document.querySelector("#remove").open);
   await p.click("#remove .yes");
-  await listed(p, 3);
-  await p.waitForFunction(() => !document.querySelector("#remove").open);
+  await deleted(p, 3, "block");
   await p.click("#binbtn");
   assert.match(await p.$eval("#bin", (b) => b.textContent), /[23] 天 \d+ 小時後永久刪除檔案/);
   assert.deepEqual(await p.$$eval("#bin button", (all) => all.map((b) => b.textContent)), ["關閉", "放回"]); // nothing that deletes at once
@@ -119,8 +121,7 @@ test("on a phone, in English too, everything is in reach", { skip }, async () =>
   assert.doesNotMatch(await p.$eval("#remove", (b) => b.textContent), /[\u4e00-\u9fff]/);
   await shot(p, "phone-2-confirm");
   await p.tap("#remove .yes");
-  await listed(p, 3);
-  await p.waitForFunction(() => !document.querySelector("#remove").open);
+  await deleted(p, 3, "block");
   await shot(p, "phone-3-deleted");
   await p.tap("#binbtn");
   assert.ok(await fits());
@@ -142,7 +143,7 @@ test("tasks of a deleted model are kept apart and lead nowhere else; an old link
   await p.click("#info .remove");
   await p.waitForFunction(() => document.querySelector("#remove").open);
   await p.click("#remove .yes");
-  await listed(p, 3);
+  await deleted(p, 3, "base");
   await p.click("#taskbtn");
   await p.evaluate(() => [...document.querySelectorAll("#taskhead button")].find((b) => b.textContent === "看全部").click());
   await p.waitForFunction(() => document.querySelector("#taskbtn").textContent === "任務 1" && document.querySelector("#taskpanel").textContent.includes("已刪除的模型的任務"));

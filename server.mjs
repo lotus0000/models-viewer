@@ -559,13 +559,15 @@ function layoutList() {
   }).filter((a) => !a.deleted || Object.keys(a.parts).length);
 }
 // Every hour: delete the files of those whose time is over.
+// Returns how many models had their time over, whether their files went or not.
 async function expire() {
-  if (!DAYS) return;
   await scan(true);
-  if (binProblem) return;
+  let over = 0;
+  if (binProblem) return over;
   for (const [id, entry] of Object.entries(bin.entries)) {
     const due = dueAt(entry, DAYS);
     if (due === null || due > Date.now()) continue;
+    over++;
     try {
       const hits = [...allFiles, ...allPictures].filter((h) => h.entry === id), unit = hits.length ? await unitOf(hits, oldCopy(hits[0])) : { projects: [], own: [], slices: [], tune: [], versions: [], declared: [] };
       const go = await inspect(entry, finder(), await otherUnits(hits), unit);
@@ -577,6 +579,7 @@ async function expire() {
     }
     await scan(true); // what is left decides about the next one
   }
+  return over;
 }
 async function forgetVersions(hits) {
   const keys = new Set(hits.filter((h) => h.file).map((h) => h.info.key));
@@ -859,4 +862,7 @@ export const server = http.createServer(async (req, res) => {
 setInterval(() => scan().catch((e) => console.error("scan", e.message)), 5 * 60000);
 const tidyUp = () => inTurn(expire).catch((e) => console.error("recycle bin", e.message));
 if (DAYS) setInterval(tidyUp, 3600000);
-scan().then(() => DAYS && tidyUp()).catch((e) => console.error("scan", e.message));
+scan().then(async () => {
+  const over = DAYS ? await tidyUp() : 0;
+  if (!QUICK && over !== undefined) console.log(new Date().toISOString(), DAYS ? `recycle bin: first look finished, ${over} due` : "recycle bin: files are never deleted"); // the tests wait for this
+}).catch((e) => console.error("scan", e.message));
