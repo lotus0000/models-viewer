@@ -7,6 +7,7 @@ const $ = (s) => document.querySelector(s);
 translate(document.body);
 const main = $("main"), info = $("#info"), list = $("#list"), q = $("#q");
 let models = [], current = null, shown = null, radius = 100, token = 0, openModel = null, picked = null;
+let binned = [], gone = [], binProblem = "", trashDays = 0; // the recycle bin, and what was deleted for good
 let absent = {}; // what is not installed, in words, when started with one command
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -740,7 +741,7 @@ function showInfo(m) {
     el("div", { className: "body" }, dims,
       ...(m.parts ? partInfo(m) : [
         ...(m.picture ? pictureInfo(m) : [...printInfo(m), actions(m), ...tuneInfo(m), ...versionInfo(m)]),
-        el("small", { className: "path", textContent: `${said(m.source)} · ${m.file}` })])));
+        el("small", { className: "path", textContent: `${said(m.source)} · ${m.file}` })]), removeButton(m)));
   const place = () => document.body.classList.toggle("details", box.open);
   box.ontoggle = () => { store.set("infoOpen", box.open ? "1" : "0"); place(); };
   place();
@@ -801,7 +802,7 @@ async function open(m) {
     color = shownColor(m);
     paint();
     info.classList.remove("busy");
-    info.textContent = t("打不開 {name}：{why}", { name: said(m.label), why: e.message });
+    info.replaceChildren(el("div", { className: "body" }, el("span", { textContent: t("打不開 {name}：{why}", { name: said(m.label), why: e.message }) }), removeButton(m)));
   }
 }
 function pictureInfo(m) {
@@ -851,6 +852,7 @@ function partInfo(m) {
   });
   return [el("small", { textContent: t("點畫面上的零件看名稱，點下面的按鈕打開零件") }),
     ...(m.problem ? [el("small", { className: "warn", textContent: said(m.problem) })] : []),
+    ...(m.deleted?.length ? [el("small", { textContent: t("已刪除的零件沒有顯示：{names}", { names: m.deleted.join(t("、")) }) })] : []),
     ...(m.missing.length ? [el("small", { className: "warn", textContent: t("缺少 {n} 種零件：{names}", { n: m.missing.length, names: m.missing.join(t("、")) }) })] : []), el("div", { className: "parts" }, ...buttons)];
 }
 
@@ -1092,6 +1094,11 @@ async function post(url, body) {
   if (!r.ok) throw new Error(r.status < 500 ? said(await r.text()) : t("伺服器錯誤"));
   return r.json();
 }
+async function get(url) {
+  const r = await fetch(url).catch(() => { throw new Error(t("連線失敗，登入可能已過期，請重新整理")); });
+  if (!r.ok) throw new Error(r.status < 500 ? said(await r.text()) : t("伺服器錯誤"));
+  return r.json();
+}
 async function sendPrint(url, body) { await post(url, body); await refresh(); }
 function openPrints(m) {
   printsOf = m.id;
@@ -1135,6 +1142,110 @@ function showRecords(m) {
 }
 printsBox.onclose = () => { printsOf = null; };
 
+// Deleting. The model goes into the recycle bin; with `trashDays` on the server its files are deleted some days later, and then the
+// server makes the list of what goes. The owner sees that list first.
+const removeBox = $("#remove"), binBox = $("#bin"), binBtn = $("#binbtn");
+const sizeOf = (n) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : n < 1e9 ? `${(n / 1e6).toFixed(1)} MB` : `${(n / 1e9).toFixed(1)} GB`);
+const fullName = (x) => [said(x.title), x.series, x.kind === "assembly" ? t("組裝圖") : said(x.label)].filter(Boolean).join("｜");
+const removeButton = (m) => el("button", { type: "button", className: "remove", textContent: m.parts ? t("刪除這張組裝圖") : t("刪除這個模型"), onclick: (e) => askRemove(m, e.target) });
+function askText(m) {
+  const name = `${said(m.title)}｜${[m.series, said(m.label)].filter(Boolean).join(" ")}${m.kind === "old" ? `（${KINDS.old}）` : ""}`;
+  return [t("把「{name}」移到回收區？", { name }), m.copies ? t("{n} 個舊版會一起移過去。", { n: m.copies }) : ""].filter(Boolean);
+}
+async function askRemove(m, button) {
+  button.disabled = true;
+  try {
+    const plan = !trashDays || m.parts ? null : await get(`/api/deleted/plan?id=${encodeURIComponent(m.id)}`);
+    if (plan?.days) showRemove(m, plan);
+    else if (confirm([...askText(m), m.parts ? t("零件會留著，隨時可以放回。") : t("檔案不會刪除，隨時可以放回。")].join("\n"))) await remove(m);
+  } catch (err) { alert(t("沒有刪除：{why}", { why: err.message })); }
+  button.disabled = false;
+}
+const GIT = { saved: t("git 裡有"), unsaved: t("git 裡沒有這個內容"), only: t("唯一一份") };
+function showRemove(m, plan) {
+  const out = el("output"), yes = el("button", { type: "button", className: "yes", textContent: t("移到回收區") });
+  const row = (x) => el("li", {}, el("strong", { textContent: x.name || "—" }), el("small", { textContent: [said(x.why), x.folder && t("整個資料夾，{n} 個檔案", { n: x.files }), x.bytes !== undefined && sizeOf(x.bytes), x.by && t("還有在用的：{names}", { names: x.by.slice(0, 3).map(said).join(t("、")) }) + (x.by.length > 3 ? t("（還有 {n} 個）", { n: x.by.length - 3 }) : "")].filter(Boolean).join(" · ") }),
+    ...(x.git ? [el("small", { className: x.git === "saved" ? "" : "warn", textContent: GIT[x.git] })] : []));
+  const old = (list) => { // the page's own copies of older versions in one line
+    const own = list.filter((x) => x.version), rest = list.filter((x) => !x.version).map(row);
+    return own.length ? [...rest, el("li", {}, el("strong", { textContent: said(own[0].why) }), el("small", { textContent: `${t("{n} 個檔案", { n: own.length })} · ${sizeOf(own.reduce((n, x) => n + x.bytes, 0))}` }))] : rest;
+  };
+  const part = (title, rows, open = true) => (rows.length ? [el("details", { open }, el("summary", {}, el("span", { textContent: title }), el("em", { textContent: rows.length })), el("ul", {}, ...rows))] : []);
+  const days = plan.days;
+  yes.onclick = async () => {
+    yes.disabled = true;
+    out.textContent = "";
+    try { await remove(m, plan.code); removeBox.close(); } catch (err) { out.textContent = t("沒有刪除：{why}", { why: err.message }); yes.disabled = false; }
+  };
+  removeBox.replaceChildren(el("header", {}, el("strong", { textContent: askText(m)[0] }), el("button", { type: "button", textContent: t("取消"), onclick: () => removeBox.close() })),
+    ...askText(m).slice(1).map((textContent) => el("p", { textContent })),
+    plan.note ? el("p", { textContent: said(plan.note) }) : el("p", { className: "warn", textContent: t("{n} 天後，下面列的檔案會從電腦永久刪除。在那之前可以放回。", { n: days }) }),
+    ...(plan.note ? [] : [...part(t("會刪除"), [...old(plan.going), ...plan.empty.map((name) => el("li", {}, el("strong", { textContent: name }), el("small", { textContent: t("變空的資料夾") })))]),
+      ...part(t("先留著，別的模型還在用"), old(plan.shared)), ...part(t("沒有關聯，會留著"), plan.loose.map(row), false)]),
+    el("footer", {}, out, yes));
+  removeBox.showModal();
+}
+async function remove(m, code) {
+  const ids = [...list.querySelectorAll("button")].map((b) => b.dataset.id), at = ids.indexOf(m.id), near = [...ids.slice(at + 1), ...ids.slice(0, Math.max(at, 0)).reverse()];
+  await post("/api/deleted", { id: m.id, deleted: true, code });
+  const shownNow = openModel?.id === m.id;
+  if (shownNow) openModel = null; // refresh() would say that its file is gone
+  await refreshing?.catch(() => {});
+  await refresh().catch(() => {});
+  if (shownNow && (!openModel || openModel.id === m.id)) {
+    const next = near.map((id) => models.find((x) => x.id === id)).find(Boolean) || models.find((x) => !x.parts);
+    if (next) open(next); else clearPage();
+  }
+  say(t("已移到回收區：{name}", { name: said(m.label) }), t("放回"), () => putBack(m.id, true).catch((err) => alert(t("沒有放回：{why}", { why: err.message }))));
+}
+function clearPage() { // nothing is left to show
+  token++;
+  current = openModel = null;
+  if (marking) setMarking(false);
+  if (measuring) setMeasuring(false);
+  put(null);
+  info.replaceChildren();
+  info.classList.remove("busy");
+  document.body.classList.remove("details");
+  apartBtn.hidden = poseBtn.hidden = twistBtn.hidden = true;
+  history.replaceState(null, "", location.pathname + location.search);
+  setScope(null);
+}
+async function putBack(id, show) {
+  await post("/api/deleted", { id, deleted: false });
+  await refreshing?.catch(() => {});
+  await refresh();
+  const m = models.find((x) => x.id === id);
+  if (show && m) open(m); else if (!openModel && models.length) open(m || models[0]);
+}
+const left = (until) => {
+  const hours = Math.ceil((until - Date.now()) / 3600000), d = Math.floor(hours / 24), h = hours % 24;
+  return hours <= 0 ? t("時間到了，檔案即將永久刪除") : d ? t("{d} 天 {h} 小時後永久刪除檔案", { d, h }) : t("{h} 小時後永久刪除檔案", { h });
+};
+function showBin() {
+  binBtn.hidden = !binned.length && !binProblem;
+  binBtn.textContent = t("回收區（{n}）", { n: binned.length });
+  if (!binBox.open) return;
+  const out = el("output", { textContent: said(binProblem) });
+  const rows = [...binned].sort((a, b) => b.at - a.at).map((x) => {
+    const back = el("button", { type: "button", textContent: t("放回") }), line = (textContent, className = "") => el("small", { textContent, className });
+    back.onclick = async () => {
+      back.disabled = true;
+      try { await putBack(x.id); } catch (err) { back.disabled = false; out.textContent = t("沒有放回：{why}", { why: err.message }); }
+    };
+    return el("article", {}, el("div", {}, el("span", {}, el("strong", { textContent: fullName(x) + (x.kind === "copy" ? `（${KINDS.old}）` : "") }), ...(x.file ? [line(`${said(x.source)} · ${x.file}`)] : []), line(t("{time} 刪除", { time: when(x.at) })),
+      ...(x.copies ? [line(t("連同 {n} 個舊版", { n: x.copies }))] : []), ...(x.until && !x.note ? [line(left(x.until), "warn")] : []), ...(x.note ? [line(said(x.note), "warn")] : []), ...(x.missing ? [line(t("檔案目前不在原來的地方"), "warn")] : [])), back));
+  });
+  binBox.replaceChildren(el("header", {}, el("strong", { textContent: t("回收區") }), el("button", { type: "button", textContent: t("關閉"), onclick: () => binBox.close() })), out, ...(rows.length ? rows : [el("p", { textContent: t("回收區是空的") })]));
+}
+binBtn.onclick = () => { binBox.showModal(); showBin(); };
+// A task about models that are all deleted: "bin" or "gone". The same name may still be on the page.
+function awayOf(x) {
+  const has = (list, name) => list.some((m) => m.title === x.project && m.kind !== "copy" && (m.stem || m.series) === name);
+  if (!x.models.length || !x.models.every((name) => !models.some((m) => m.title === x.project && !m.parts && nameOf(m) === name) && (has(binned, name) || has(gone, name)))) return "";
+  return x.models.some((name) => has(binned, name)) ? "bin" : "gone";
+}
+
 let adding = false;
 function addForm() {
   const title = draftField("input", "title", { placeholder: t("要做什麼？"), required: true, maxLength: 200 });
@@ -1152,21 +1263,22 @@ function renderTasks() {
   const last = (x) => x.log.at(-1);
   // What the owner wrote stays in sight; the AIs' notes are full of detail and stay folded.
   const own = (e) => e.marks || (e.own && e.text);
-  const notes = (x) => { const es = [...x.log].reverse().filter((e) => !own(e)); return es.length ? [fold(`log${x.id}`, t("詳細紀錄（給 AI 看）"), es.length, es.map(entry))] : []; };
+  const notes = (x) => { const es = [...x.log].reverse().filter((e) => !own(e)); return es.length ? [fold(`log${x.id}`, t("詳細紀錄（給 AI 看）"), es.length, es.map((e) => entry(e, awayOf(x))))] : []; };
   const row = (x, status, kids) => { const d = fold(x.id, x.title, x.status !== "done" && missing(x) ? t("還差 {n} 個", { n: missing(x) }) : status, kids, x.next); d.dataset.task = x.id; return d; };
-  const entry = (e) =>
-    el("p", {}, el("small", { textContent: `${said(e.by)} · ${TYPES[e.type] || e.type} · ${when(e.at)}${e.status ? " · → " + (STATUS[e.status] || e.status) : ""}` }), e.text || "", ...(e.marks ? [markLinks(e.marks)] : []));
-  const mine = tasks.filter(inScope);
-  const rows = (s) => mine.filter((x) => x.status === s).sort((a, b) => Date.parse(last(b).at) - Date.parse(last(a).at)).map((x) =>
-    row(x, STATUS[x.status], [...(x.ask.length ? [askForm(x)] : []), replyForm(x), ...[...x.log].reverse().filter(own).map(entry), ...notes(x)]));
-  const open = ["doing", "review", "todo"].flatMap(rows), done = rows("done");
+  const entry = (e, away) =>
+    el("p", {}, el("small", { textContent: `${said(e.by)} · ${TYPES[e.type] || e.type} · ${when(e.at)}${e.status ? " · → " + (STATUS[e.status] || e.status) : ""}` }), e.text || "", ...(e.marks ? [markLinks(e.marks, away)] : []));
+  const seen = tasks.filter(inScope), mine = seen.filter((x) => !awayOf(x)), lost = seen.filter(awayOf);
+  const rows = (s, from = mine) => from.filter((x) => x.status === s).sort((a, b) => Date.parse(last(b).at) - Date.parse(last(a).at)).map((x) =>
+    row(x, STATUS[x.status], [...(x.ask.length ? [askForm(x)] : []), replyForm(x), ...[...x.log].reverse().filter(own).map((e) => entry(e, awayOf(x))), ...notes(x)]));
+  const open = ["doing", "review", "todo"].flatMap((s) => rows(s)), done = rows("done");
   taskBtn.textContent = t("任務 {n}", { n: open.length });
   const where = showAll || !scope ? t("全部任務") : said(scope.label || scope.title);
   const head = el("div", { id: "taskhead" }, el("strong", { textContent: where }));
   if (scope && !showAll) head.append(el("button", { textContent: adding ? t("取消") : t("新增"), onclick: () => { adding = !adding; renderTasks(); if (adding) taskPanel.querySelector("form input")?.focus(); } }));
   if (scope) head.append(el("button", { textContent: showAll ? t("只看選取的") : t("看全部"), onclick: () => { showAll = !showAll; renderTasks(); } }));
   taskPanel.replaceChildren(head, ...(adding && scope && !showAll ? [addForm()] : []), ...(open.length ? open : [el("p", { textContent: t("沒有未完成的任務") })]),
-    ...(done.length ? [fold("done", t("已完成"), done.length, done)] : []));
+    ...(done.length ? [fold("done", t("已完成"), done.length, done)] : []),
+    ...(lost.length ? [fold("away", t("已刪除的模型的任務"), lost.length, ["doing", "review", "todo", "done"].flatMap((s) => rows(s, lost)))] : []));
 }
 async function loadTasks(force) {
   if (!force && typing()) return; // never redraw under someone's cursor
@@ -1363,16 +1475,17 @@ marker.onsubmit = async (e) => {
   save.textContent = t("存成任務");
 };
 // Saved marks, from the task list.
-function markLinks(id) {
+function markLinks(id, away) {
   const src = `/api/marks/${id}-1.jpg`;
   return el("span", { className: "marked" }, el("a", { href: src, target: "_blank" }, el("img", { src, alt: t("標記的圖片"), loading: "lazy" })),
-    el("button", { type: "button", textContent: t("在模型上看"), onclick: (e) => seeMarks(id).catch((err) => { e.target.textContent = err instanceof TypeError ? t("連線失敗，請重新整理") : err.message; }) }));
+    away ? el("small", { textContent: away === "bin" ? t("模型在回收區，放回後才能在模型上看") : t("模型已經永久刪除") }) : el("button", { type: "button", textContent: t("在模型上看"), onclick: (e) => seeMarks(id).catch((err) => { e.target.textContent = err instanceof TypeError ? t("連線失敗，請重新整理") : err.message; }) }));
 }
+const whereIs = (id) => (binned.some((x) => x.id === id || x.ids.includes(id)) ? t("這個模型在回收區") : gone.some((x) => x.ids?.includes(id)) ? t("模型已經永久刪除") : "");
 async function seeMarks(id) {
   const r = await fetch(`/api/marks/${id}.json`);
   if (!r.ok) throw new Error(t("找不到這份標記"));
   const doc = await r.json(), m = models.find((x) => x.id === doc.open);
-  if (!m) throw new Error(t("這個模型已移除或搬走"));
+  if (!m) throw new Error(whereIs(doc.open) || t("這個模型已移除或搬走"));
   const now = shown?.userData;
   if (now?.model.id !== m.id || now.model.v !== m.v || now.compared || current !== m.id) await open(m);
   if (current !== m.id || shown?.userData.model.id !== m.id) return; // something else was opened meanwhile
@@ -1407,15 +1520,16 @@ clearPoints();
 q.oninput = render;
 
 const notice = $("#notice");
+function say(text, label, act) { notice.replaceChildren(text, ...(label ? [el("button", { textContent: label, onclick: act })] : [])); notice.hidden = false; }
 let lastModels = "";
 async function loadModels() {
   const r = await fetch("/api/models");
   if (!r.ok) throw new Error(r.status);
   const text = await r.text();
   if (text === lastModels) return false;
-  const { models: found, layouts, english, absent: gone = {} } = JSON.parse(text);
+  const { models: found, layouts, english, absent: without = {}, deleted = [], gone: ended = [], binProblem: problem = "", trashDays: days = 0 } = JSON.parse(text);
   learn(english);
-  if (JSON.stringify(gone) !== JSON.stringify(absent)) { absent = gone; renderTasks(); }
+  const before = JSON.stringify([absent, binned, gone]);
   // An assembly is a list of places for models we already have.
   const assemblies = layouts.map((a) => {
     const parts = [], missing = [];
@@ -1428,6 +1542,9 @@ async function loadModels() {
   }).filter((a) => a.parts.length);
   models = [...assemblies, ...found];
   lastModels = text;
+  [absent, binned, gone, binProblem, trashDays] = [without, deleted, ended, problem, days];
+  if (JSON.stringify([absent, binned, gone]) !== before) renderTasks();
+  showBin();
   return true;
 }
 // Pick up changes without a reload. This alone never swaps the model on screen; it only says there is a newer one.
@@ -1439,9 +1556,8 @@ function refresh() {
     render();
     list.scrollTop = top;
     const now = models.find((m) => m.id === current), was = openModel;
-    const say = (text, m) => { notice.replaceChildren(text, ...(m ? [el("button", { textContent: t("載入"), onclick: () => open(models.find((x) => x.id === m.id) || m) })] : [])); notice.hidden = false; };
-    if (!now) { if (was) say(t("這個模型的檔案已移除或搬走")); }
-    else if (was && now.v !== was.v) say(t("這個模型有新版"), now);
+    if (!now) { if (was) say(whereIs(was.id) || t("這個模型的檔案已移除或搬走")); }
+    else if (was && now.v !== was.v) say(t("這個模型有新版"), t("載入"), () => open(models.find((x) => x.id === now.id) || now));
     else if (was && shown && !now.parts && JSON.stringify(now) !== JSON.stringify(was)) {
       openModel = now;
       if (![...info.querySelectorAll(".compare")].some((x) => x.childNodes.length)) showInfo(now); // not while comparing versions
@@ -1492,7 +1608,7 @@ if (new URLSearchParams(location.search).has("shot")) {
   window.viewer = { THREE, renderer, scene, lamp, plane, cutLines, info, store, models, open, setApart, compare, changeCut, get shown() { return shown; } };
 } else try {
   await loadModels();
-  const real = models.filter((m) => !m.parts);
+  const real = models.filter((m) => !m.parts), wanted = location.hash.slice(1);
   const first = models.find((m) => "#" + m.id === location.hash) || real.filter((m) => m.kind === "main").sort((a, b) => b.mtime - a.mtime)[0] || real[0];
   const ids = new Set(models.map(thumbKey));
   try { for (const k of Object.keys(localStorage)) if (k.startsWith("thumb:") && !ids.has(k)) localStorage.removeItem(k); } catch { /* storage may be blocked */ }
@@ -1504,6 +1620,7 @@ if (new URLSearchParams(location.search).has("shot")) {
   current = first?.id;
   render();
   if (first) await open(first);
+  if (wanted && wanted !== first?.id && whereIs(wanted)) say(whereIs(wanted), ...(binned.length ? [t("看回收區"), () => binBtn.click()] : []));
   ready = true;
   drawThumbs();
 } catch (e) {

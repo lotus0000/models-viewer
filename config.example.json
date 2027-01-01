@@ -12,6 +12,9 @@
     }
   ],
   "skip": [],
+  "trashDays": 0,
+  "trashSources": {},
+  "trashFolders": [],
   "hosts": [
     "models.example.com"
   ],

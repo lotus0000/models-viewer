@@ -17,7 +17,7 @@ npx models-viewer --demo          # an example project: a phone stand
 npx models-viewer ~/my-models     # the STL files in a folder
 ```
 
-Your model files are only read. Tasks, marks, earlier versions and print records go into your system's app data folder, and the program prints where that is. The example is copied there first, so change it as you like.
+Your model files are only read, also when you delete a model on the page: that hides it, and the recycle bin puts it back. Tasks, marks, earlier versions and print records go into your system's app data folder, and the program prints where that is. The example is copied there first, so change it as you like.
 
 You can view models without any other program. Some features need one:
 
@@ -76,7 +76,7 @@ Without MCP, the `model-tasks` command reads and writes the same tasks. What it 
 - **There is no login.** The program only listens on `127.0.0.1`. To reach it from elsewhere, put it behind a reverse proxy that checks logins. Never expose it directly.
 - Tested on macOS and Linux. On Windows, GitHub runs part of the automatic tests, and they pass.
 - It shows STL files. Adjusting sizes and assemblies work only with OpenSCAD designs, and need a short settings file for each project.
-- The agent does the changing. The page itself never writes to your models.
+- The agent does the changing. The page itself never changes a model. It can delete one: the model goes to the recycle bin and its files stay where they are. Only if you run the server with your own settings and turn on `trashDays` are the files deleted for good after that many days. See the [reference](docs/reference.md#deleting-a-model).
 
 Everything else, such as assemblies, adjustable sizes, figures with joints and running it as a service, is in the [reference](docs/reference.md).
 

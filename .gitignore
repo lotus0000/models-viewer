@@ -2,6 +2,8 @@ node_modules/
 /config.json
 /tasks.jsonl
 /tasks.jsonl.lock
+/deleted.json
+/deleted.json.lock
 .DS_Store
 /versions/
 /printlog/

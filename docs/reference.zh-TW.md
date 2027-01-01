@@ -22,7 +22,7 @@ repo 裡的 `names.json`、`tune.json`、`layouts/` 是作者自己專案的設�
 ## 用 npx 啟動時
 
 - 啟動時會印出資料的位置：macOS 在 `~/Library/Application Support/models-viewer/`，Linux 在 `~/.local/share/models-viewer/`，Windows 在 `%LOCALAPPDATA%\models-viewer\`。每一組模型資料夾各自分開，`--demo` 用 `demo`。
-- 裡面有 `tasks.jsonl`、`marks/`、`versions/`、`printlog/`，還有一開始是空的 `names.json`、`tune.json`、`layouts/`，可以照下面的說明填。
+- 裡面有 `tasks.jsonl`、`deleted.json`（回收區）、`marks/`、`versions/`、`printlog/`，還有一開始是空的 `names.json`、`tune.json`、`layouts/`，可以照下面的說明填。
 - 裡面的 `config.json` 每次啟動都會重寫。
 - 頁面跟著瀏覽器的語言。舊版的備份在清單顯示之後才做，所以大資料夾打開得比較快。
 - 同一組資料夾再啟動一次，會打開已經在執行的頁面。
@@ -60,13 +60,13 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 
 `config.json` 的 `skip` 是一份資料夾名稱清單，例如 `["examples"]`，不管在哪一層都會略過。改完要重新啟動。
 
-`config.json` 有你的本機路徑和網域，已列在 `.gitignore`，不要提交。`tasks.jsonl`、`versions/`、`printlog/`、`marks/` 也一樣。
+`config.json` 有你的本機路徑和網域，已列在 `.gitignore`，不要提交。`tasks.jsonl`、`deleted.json`、`versions/`、`printlog/`、`marks/` 也一樣。
 
 這樣啟動時，頁面一開始是繁體中文，可以用搜尋旁的設定按鈕改成英文。
 
 ## 寫入與下載
 
-- 模型檔案一律唯讀。網頁只能新增任務、留言和改狀態，記為「主人」（網站的使用者），寫入方式和 `model-tasks` 相同（`tasks.mjs`），和 AI 共用同一個鎖。
+- 模型檔案只會讀取，除非打開 `trashDays`（見下面「刪除模型」）。網頁可以新增任務、留言、改狀態，也可以把模型移到回收區。任務的內容記為「主人」（網站的使用者），寫入方式和 `model-tasks` 相同（`tasks.mjs`），和 AI 共用同一個鎖。
 - 寫入只接受本站 `Origin` 的 JSON 請求。這不能代替登入驗證。
 - 列印資訊讀自同專案的 `<STL 檔名>_*.gcode.3mf`；切片檔比 STL 舊時會提醒重新切片。同一個模型可以有多個切片檔（例如 1 件和 16 件）。
 - `GET /api/models` 裡，模型的每個 `slices` 有 `filaments`：整個切片檔（所有盤加起來）每個顏色用幾克，例如 `[{ "type": "PLA", "color": "#00AE42", "grams": 45.49 }]`。同材質同顏色加在一起，`color` 是大寫的 `#RRGGBB`，`grams` 最多 2 位小數。切片檔沒寫，或有一部分讀不懂時，就沒有這個欄位。
@@ -74,6 +74,21 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 - `public/three.js` 是打包好的 three.js，只含頁面用到的部分。要多用一個 three 功能時，加到 `three-entry.js` 再執行 `npm run bundle`。
 - 組裝圖的零件位置由伺服器直接讀專案的 OpenSCAD 設計檔，見下面「組裝圖同步」。零件改名或刪除時，頁面會列出缺少的零件。
 - 縮圖由瀏覽器畫一次後存在本機，模型檔更新才重畫。
+
+## 刪除模型
+
+- 「刪除這個模型」在模型詳細資料的最下面。按了以後模型會從清單消失，清單下面的「回收區」可以放回。任務、標記、列印紀錄和舊版都會保留，放回後照樣看得到。
+- 回收區存在 `deleted.json`，和 `tasks.jsonl` 放在一起。它記的是模型的位置（專案資料夾和路徑），不是內容，所以重新匯出後仍然是刪除的。別的資料夾裡的同名模型不受影響；同一個專案的其他 worktree 裡的同一個檔案算同一個模型。
+- 刪除組裝圖只會隱藏組裝圖，零件會留著。刪除零件後，組裝圖就不顯示那個零件。
+- **預設不會刪除任何檔案。** `config.json` 的 `trashDays` 可以打開：設成 `"trashDays": 3`，放進回收區 3 天後就永久刪除檔案。不是大於 0 的數字都當作永不刪除。伺服器在啟動時和每小時檢查一次，每刪一個檔案就在記錄寫一行。
+- 打開 `trashDays` 後，頁面會先列出哪些檔案會刪除、哪些因為別的模型還在用而留著、哪些找不到關聯而留著。會刪除的是：
+  - 模型檔、它的切片檔、同資料夾同檔名的檔案（`.3mf`、`.step`、圖片、設計檔），頁面保留的舊版本，還有這些檔案放在 `archive` 資料夾裡的舊匯出檔（`stl/lid.stl` 對應 `archive/<任何名稱>/stl/lid.stl`）；
+  - 寫明會輸出這個模型的設計檔，以及它引用的檔案，前提是沒有別的模型在用。回收區裡的模型也算在用，所以共用的檔案會跟著最後一個模型一起刪除；
+  - 你自己登記的檔案，見下一點。
+- 這樣找不到的設計檔，可以登記在 `trashSources`：`{ "my-project/exports/lid.stl": ["my-project/cad/lid.scad"], "my-figure.3mf": "my-figure" }`。左邊是 STL 的 `專案/路徑`，或列印檔的檔名或系列名稱；右邊是一個檔案或資料夾，或一份清單，可以寫從模型資料夾開始的路徑或完整路徑。`versions/prints/` 裡的列印檔也可以改在它的 `.json` 寫 `sources`。模型資料夾以外的位置，要在 `trashFolders` 列出包含它的資料夾才會刪除。
+- 列出的檔案改過、列出的資料夾多了檔案、硬碟沒接上，或檔案刪不掉時，什麼都不會刪除：模型留在回收區並寫明原因，伺服器之後再試。要接受這些變更，先放回再刪除一次。經由連結通到外面的檔案、模型資料夾本身、個人資料夾、整個硬碟和這個程式自己的資料夾，永遠不會刪除。
+- 在 git 專案裡只刪除工作資料夾的檔案，不會提交。清單會標出哪些檔案在 git 裡，以及哪些儲存庫有別處沒有的內容。
+- Lumina 作品庫裡的作品只會隱藏。`trashDays` 關著時放進回收區的模型永遠不會刪除檔案。
 
 ## 組裝圖同步
 
@@ -130,7 +145,7 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 
 ## 更新程式
 
-改 `server.mjs`、`mesh.mjs`、`layouts.mjs`、`tune.mjs`、`tasks.mjs` 或 `zip.mjs` 後要重新啟動；改 `public/` 或 `layouts/` 不用。`package.json` 的 `start` 帶有省記憶體的參數，用 launchd 等背景服務執行時請用同一組。
+改 `server.mjs`、`mesh.mjs`、`layouts.mjs`、`tune.mjs`、`tasks.mjs`、`trash.mjs` 或 `zip.mjs` 後要重新啟動；改 `public/` 或 `layouts/` 不用。`package.json` 的 `start` 帶有省記憶體的參數，用 launchd 等背景服務執行時請用同一組。
 
 ## Lumina 疊色
 

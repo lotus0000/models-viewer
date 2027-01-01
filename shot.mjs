@@ -68,13 +68,14 @@ export function similar(name, names) {
   return [...new Set(names)].map((s) => [far(s), s]).filter(([d]) => d < 0.6).sort((a, b) => a[0] - b[0]).slice(0, 5).map(([, s]) => s);
 }
 // A model on the page by name: an STL without .stl, an assembly's folder or id, or a figure.
-function find(name, { models, layouts }) {
+function find(name, { models, layouts, deleted = [] }) {
   const all = [
     ...models.map((m) => ({ id: m.id, name: m.stem || [m.series, m.label].filter(Boolean).join(" "), where: `${m.title}，${m.source}：${m.file}`, names: [m.id, m.stem, m.label, m.series, m.series && `${m.series} ${m.label}`], rank: (m.kind === "old" ? 2 : 0) + (m.source === "專案" || m.picture ? 0 : 1), at: m.mtime })),
     ...layouts.map((a) => ({ id: a.id, name: a.id, where: `${a.title}，組裝圖`, names: [a.id, a.title, `${a.title} 組裝圖`], rank: 0, at: 0 })),
   ];
   const wanted = name.replace(/\.stl$/i, "").toLowerCase(), hits = all.filter((x) => x.names.some((n) => n?.toLowerCase() === wanted)).sort((a, b) => a.rank - b.rank || b.at - a.at);
   if (hits.length) return { ...hits[0], others: hits.slice(1) };
+  if (deleted.some((m) => [m.id, m.stem, m.label, m.series].some((n) => n?.toLowerCase() === wanted))) throw new Problem(`"${name}" is in the page's recycle bin: the owner deleted it`);
   const near = similar(name, all.flatMap((x) => x.names.slice(1).filter(Boolean).concat(x.name.startsWith("asm-") ? x.name : [])));
   throw new Problem(`no model "${name}" on the page${near.length ? `. Similar: ${near.join(", ")}` : ""}. For a file, give its path, ending in .stl`);
 }

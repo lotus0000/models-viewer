@@ -166,9 +166,9 @@ test("the page follows the browser's language until another one is chosen", { sk
 test("the package holds what it needs, and not the author's settings", () => {
   const [{ files }] = JSON.parse(execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", ["pack", "--dry-run", "--json"], { cwd: HERE, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], shell: process.platform === "win32" }));
   const names = files.map((f) => f.path);
-  for (const f of ["cli.mjs", "mcp.mjs", "server.mjs", "zip.mjs", "model-tasks.mjs", "tasks.mjs", "public/app.js", "layouts/marker.scad", "examples/phone-stand/back.stl", "examples/settings/tasks.jsonl", "examples/settings/versions/index.json", "examples/settings/layouts/layouts.json"]) assert.ok(names.includes(f), f);
+  for (const f of ["cli.mjs", "mcp.mjs", "server.mjs", "zip.mjs", "model-tasks.mjs", "tasks.mjs", "trash.mjs", "public/app.js", "layouts/marker.scad", "examples/phone-stand/back.stl", "examples/settings/tasks.jsonl", "examples/settings/versions/index.json", "examples/settings/layouts/layouts.json"]) assert.ok(names.includes(f), f);
   assert.ok(names.some((f) => /^examples\/settings\/marks\/.+\.json$/.test(f)));
-  for (const f of ["names.json", "tune.json", "layouts/layouts.json", "config.json", "tasks.jsonl"]) assert.ok(!names.includes(f), f);
+  for (const f of ["names.json", "tune.json", "layouts/layouts.json", "config.json", "tasks.jsonl", "deleted.json"]) assert.ok(!names.includes(f), f);
   // npm installs the development packages first, and slowly, when one of these exists.
   const { scripts } = JSON.parse(readFileSync(path.join(HERE, "package.json"), "utf8"));
   for (const k of ["build", "prepare", "prepack", "preinstall", "install", "postinstall"]) assert.equal(scripts[k], undefined, k);

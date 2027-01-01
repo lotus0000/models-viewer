@@ -92,17 +92,22 @@ export function serveMcp({ open, input = process.stdin, output }) {
   async function look() {
     const { url, records } = await open(), r = await fetch(url + "/api/models?now", { signal: AbortSignal.timeout(60000) });
     if (!r.ok) throw new Problem(`the page at ${url} answered ${r.status}`);
-    const { models, layouts, english = {} } = await r.json(), say = (x) => english[x] || x, tasks = readTasks(records);
+    const { models, layouts, deleted = [], gone = [], english = {} } = await r.json(), say = (x) => english[x] || x, tasks = readTasks(records);
     const all = [
       ...models.map((m) => ({ id: m.id, name: m.stem || [m.series, m.label].filter(Boolean).join(" "), label: say(m.label), title: m.title, project: say(m.title), file: m.file, old: m.kind === "old", v: m.v, at: m.mtime, versions: m.versions || [], tune: m.tune?.controls || [], stem: m.stem })),
       ...layouts.map((a) => ({ id: a.id, name: a.id, label: `${say(a.title)}, assembled`, title: a.title, project: say(a.title), parts: Object.keys(a.parts || {}), at: 0, versions: [], tune: [] })),
     ].map((m) => ({ ...m, link: `${url}/#${m.id}` }));
     const about = (t) => (m) => (m.title === t.project || !t.project) && (m.stem ? t.models.includes(m.stem) : false);
-    return { url, records, all, say, tasks, about };
+    // A task whose models were all deleted by the person: nobody should work on it.
+    const has = (list, t, name) => list.some((m) => m.kind !== "copy" && m.title === t.project && (m.stem || m.series) === name);
+    const away = (t) => (!t.models.length || t.models.some((name) => models.some((m) => m.title === t.project && (m.stem || m.series) === name) || !(has(deleted, t, name) || has(gone, t, name))) ? ""
+      : t.models.some((name) => has(deleted, t, name)) ? "its model is in the recycle bin: the person deleted it, so leave it" : "its model was deleted for good");
+    return { url, records, all, say, tasks, about, away, deleted };
   }
-  function find(all, name) {
+  function find(all, name, deleted = []) {
     const want = bare(name), hits = all.filter((m) => [m.id, m.name, m.label, m.file].some((x) => x && bare(x) === want)).sort((a, b) => a.old - b.old || b.at - a.at);
     if (hits.length) return { ...hits[0], others: hits.slice(1) };
+    if (deleted.some((m) => [m.id, m.stem, m.label, m.file].some((x) => x && bare(x) === want))) throw new Problem(`"${name}" is in the recycle bin: the person deleted it. They can put it back on the page.`);
     const near = similar(name, all.map((m) => m.name));
     throw new Problem(all.length ? `There is no model "${name}". ${near.length ? `Similar: ${near.join(", ")}.` : "See list_models."}` : "There are no models yet. Export an STL file into the folder.");
   }
@@ -133,7 +138,7 @@ export function serveMcp({ open, input = process.stdin, output }) {
     async look_at_model({ model, ...how }, signal) {
       const many = (how.cuts?.length || 1) * (how.views?.length || 1);
       if (many > PICTURES) throw new Problem(`That would be ${many} pictures. Ask for at most ${PICTURES} at a time.`);
-      const { url, all, say } = await look(), m = find(all, model);
+      const { url, all, say, deleted } = await look(), m = find(all, model, deleted);
       const mine = looking.then(async () => { // one at a time: each opens a browser
         signal.throwIfAborted();
         const out = await mkdtemp(path.join(tmpdir(), "models-viewer-mcp-"));
@@ -155,17 +160,18 @@ export function serveMcp({ open, input = process.stdin, output }) {
       ].filter(Boolean).join("\n") }, ...r.files.flatMap((f, i) => [{ type: "text", text: `Picture ${i + 1}: ${f.what}` }, { type: "image", data: r.pictures[i], mimeType: "image/png" }])];
     },
     async list_tasks({ status = "open", model }) {
-      const { url, all, say, tasks, about } = await look(), m = model && find(all, model);
+      const { url, all, say, tasks, about, away, deleted } = await look(), m = model && find(all, model, deleted);
       const rows = [...tasks.values()].filter((t) => (status === "all" || (status === "open" ? t.status !== "done" : t.status === status)) && (!m || about(t)(m))).sort((a, b) => b.id - a.id);
-      const shown = rows.slice(0, 80).map((t) => [line(t, say), t.log.some((e) => e.marks) && "marked on the model", `last ${t.log.at(-1).type} by ${t.log.at(-1).by === OWNER ? "the person" : t.log.at(-1).by}`, t.next && `the person should: ${t.next}`].filter(Boolean).join(" | "));
+      const shown = rows.slice(0, 80).map((t) => [line(t, say), away(t), t.log.some((e) => e.marks) && "marked on the model", `last ${t.log.at(-1).type} by ${t.log.at(-1).by === OWNER ? "the person" : t.log.at(-1).by}`, t.next && `the person should: ${t.next}`].filter(Boolean).join(" | "));
       return [`Page for the person: ${url}`, ...(shown.length ? shown : [`No tasks${status === "all" ? "" : ` with status ${status}`}${m ? ` for ${m.name}` : ""}.`]), ...(rows.length > 80 ? [`${rows.length - 80} more; give a status or a model.`] : [])].join("\n");
     },
     async read_task({ task }) {
-      const { records, all, say, tasks, about } = await look(), t = tasks.get(task);
+      const { records, all, say, tasks, about, away } = await look(), t = tasks.get(task);
       if (!t) throw new Problem(`There is no task ${task}. See list_tasks.`);
       const lines = [line(t, say)], pictures = [], models = all.filter(about(t));
       for (const m of models) lines.push(`Model ${m.name}: ${m.link}${m.tune.length ? ` | sizes in the design now: ${controls(m, say)}` : ""}`);
       for (const [name, why] of Object.entries(t.hold)) lines.push(`Do not print ${name} yet: ${why}`);
+      if (away(t)) lines.push(`Note: ${away(t)}.`);
       if (t.next) lines.push(`The person should: ${t.next}`);
       for (const q of t.ask) lines.push(`Asked: ${q.label}${q.unit ? ` in ${q.unit}` : ""}. Answer: ${t.answers[q.id] ?? "none yet"}`);
       for (const e of t.log) {
@@ -186,7 +192,7 @@ export function serveMcp({ open, input = process.stdin, output }) {
           lines.push(`${i + 1}. ${k.part} ${what}, ${k.inside ? "on a cut face" : `on a surface that faces ${k.normal[axis] > 0 ? "+" : "-"}${"XYZ"[axis]}`}${k.thick ? `, ${short(k.thick)} mm thick there` : ""}, picture ${pictures.length + k.shot + 1}`);
           lines.push(`   To look there: look_at_model ${JSON.stringify({ model: now?.name || k.part, at, radius })}`);
           if (now && now.v !== k.v) lines.push("   The model was changed after this was marked, so the place may be a little off.");
-          if (!now) lines.push("   This model is no longer in the folder.");
+          if (!now) lines.push("   This model is no longer on the page.");
         });
         for (const f of doc.shots) pictures.push(path.join(records.marks, path.basename(f)));
       }
@@ -195,7 +201,7 @@ export function serveMcp({ open, input = process.stdin, output }) {
       return [{ type: "text", text: lines.join("\n") }, ...shown.flatMap((data, i) => (data ? [{ type: "text", text: `Picture ${i + 1}: what the person saw, with their marks` }, { type: "image", data, mimeType: "image/jpeg" }] : [{ type: "text", text: `Picture ${i + 1} is gone.` }]))];
     },
     async add_task({ title, text = "", models = [], by }, signal, name) {
-      const { url, records, all, say } = await look(), hits = models.map((m) => find(all, m)), project = hits[0]?.title || "";
+      const { url, records, all, say, deleted } = await look(), hits = models.map((m) => find(all, m, deleted)), project = hits[0]?.title || "";
       if (hits.some((m) => m.title !== project)) throw new Problem("These models are in different projects. Add one task for each project.");
       const t = writeTask(records, { title, text, by: author(by, name), project, models: hits.map((m) => m.stem).filter(Boolean) });
       return `Added ${line(t, say)}\n${hits[0]?.link || url}`;

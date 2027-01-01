@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -121,6 +121,25 @@ test("an exported file is seen at once, and the model files are never touched", 
   assert.match((await c.call("add_task", { title: "Rounder", text: "2 mm", models: ["part"], by: "Codex" })).text, /#1 \[todo\] Rounder - one: part/);
   assert.equal((await stat(file)).mtimeMs, mtimeMs);
   assert.deepEqual(await listing(), ["one", path.join("one", "part.stl")]);
+  await c.end();
+});
+test("a model that the person deleted is left alone, and is there again when it is put back", async () => {
+  const file = await put("t/one/part.stl", box(10, 10, 10)), c = await client("t", ["t"]);
+  await put("t/one/other.stl", box(5, 5, 5));
+  await c.call("add_task", { title: "Rounder", models: ["part"], by: "Codex" });
+  const url = (await c.call("list_models")).text.match(/http:\/\/[\d.:]+/)[0], { models } = await (await fetch(url + "/api/models?now")).json(), { id } = models.find((m) => m.stem === "part");
+  const change = (deleted) => fetch(url + "/api/deleted", { method: "POST", headers: { "content-type": "application/json", origin: url }, body: JSON.stringify({ id, deleted }) });
+  assert.equal((await change(true)).status, 200);
+  const r = await c.call("look_at_model", { model: "part" });
+  assert.ok(r.isError);
+  assert.match(r.text, /"part" is in the recycle bin/);
+  assert.doesNotMatch((await c.call("list_models")).text, /part/);
+  assert.match((await c.call("list_tasks")).text, /Rounder.*its model is in the recycle bin/);
+  assert.match((await c.call("read_task", { task: 1 })).text, /Note: its model is in the recycle bin/);
+  assert.equal((await change(false)).status, 200);
+  assert.match((await c.call("list_models")).text, /part/);
+  assert.doesNotMatch((await c.call("list_tasks")).text, /recycle bin/);
+  assert.equal(await readFile(file, "utf8"), box(10, 10, 10));
   await c.end();
 });
 test("an empty folder waits for the first model; a missing one is said", async () => {

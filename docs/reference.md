@@ -22,7 +22,7 @@
 ## Started with npx
 
 - The data folder is printed at the start: `~/Library/Application Support/models-viewer/` on macOS, `~/.local/share/models-viewer/` on Linux, `%LOCALAPPDATA%\models-viewer\` on Windows. Each set of model folders has its own place in it, and `--demo` has `demo`.
-- It holds `tasks.jsonl`, `marks/`, `versions/` and `printlog/`, and also `names.json`, `tune.json` and `layouts/`, which start empty. Fill them in as described below.
+- It holds `tasks.jsonl`, `deleted.json` (the recycle bin), `marks/`, `versions/` and `printlog/`, and also `names.json`, `tune.json` and `layouts/`, which start empty. Fill them in as described below.
 - `config.json` in it is written again at every start.
 - The page follows the browser's language. Copies of earlier versions are made after the list is shown, so big folders open sooner.
 - Starting it again for the same folders opens the page that is already running.
@@ -60,13 +60,13 @@ npm start                            # port 8795 by default; change it with MODE
 
 `skip` in `config.json` is a list of folder names that are left out wherever they are, such as `["examples"]`. Restart after changing it.
 
-`config.json` holds your local paths and domain. It is in `.gitignore`; do not commit it. The same goes for `tasks.jsonl`, `versions/`, `printlog/` and `marks/`.
+`config.json` holds your local paths and domain. It is in `.gitignore`; do not commit it. The same goes for `tasks.jsonl`, `deleted.json`, `versions/`, `printlog/` and `marks/`.
 
 Started this way, the page opens in Traditional Chinese. The settings button beside the search box changes it to English.
 
 ## Writes and downloads
 
-- Model files are always read-only. The page can only add tasks, comment and change a status. These are recorded as 「主人」 (the owner, meaning whoever uses the site) and written the same way as `model-tasks` does (`tasks.mjs`), so the page and AI agents share one lock.
+- Model files are only read, unless you turn on `trashDays` (see "Deleting a model" below). The page can add tasks, comment, change a status, and move a model to the recycle bin. These are recorded as 「主人」 (the owner, meaning whoever uses the site) and written the same way as `model-tasks` does (`tasks.mjs`), so the page and AI agents share one lock.
 - Writes are accepted only as JSON requests with this site's `Origin`. This does not replace a login.
 - Print info is read from `<STL name>_*.gcode.3mf` in the same project. If a sliced file is older than its STL, the page reminds you to slice again. A model can have several sliced files (for example 1 copy and 16 copies).
 - In `GET /api/models`, each of a model's `slices` has `filaments`: the grams of each colour, for all plates of the file together, such as `[{ "type": "PLA", "color": "#00AE42", "grams": 45.49 }]`. The same material and colour are added together, `color` is upper-case `#RRGGBB`, and `grams` has at most 2 decimals. The field is left out when the sliced file does not say, or when any part of it cannot be read.
@@ -74,6 +74,21 @@ Started this way, the page opens in Traditional Chinese. The settings button bes
 - `public/three.js` is a bundled three.js with only the parts the page uses. To use another three feature, add it to `three-entry.js` and run `npm run bundle`.
 - The server reads part positions for assemblies straight from the project's OpenSCAD designs; see "Assembly sync" below. If a part is renamed or deleted, the page lists what is missing.
 - The browser draws each thumbnail once and stores it locally. It is redrawn only when the model file changes.
+
+## Deleting a model
+
+- 「刪除這個模型」 (delete this model) is at the bottom of a model's details. The model then leaves the list, and 「回收區」 (recycle bin) under the list puts it back. Tasks, marks, print records and earlier versions are kept, and are there again when the model is put back.
+- The bin is `deleted.json`, beside `tasks.jsonl`. It remembers where a model is (project folder and path) and not its content, so a model stays deleted after it is exported again. A model with the same name in another folder is not affected. The same file in another worktree of the project counts as the same model.
+- Deleting an assembly only hides the assembly; its parts stay. Deleting a part leaves it out of its assemblies.
+- **By default no file is ever deleted.** `trashDays` in `config.json` turns that on: with `"trashDays": 3` the files are deleted for good after 3 days in the bin. Anything that is not a number above 0 means never. The server checks at its start and every hour, and writes a line to its log for each deleted file.
+- With `trashDays` on, the page first shows exactly which files would go, which stay because another model uses them, and which have no known link and stay. What goes:
+  - the model file, its sliced files, files with the same name in the same folder (`.3mf`, `.step`, pictures, design files), the copies of earlier versions that the page kept, and earlier exports of these files in an `archive` folder (`archive/<any name>/stl/lid.stl` for `stl/lid.stl`);
+  - design files that name this model's output, and files they include, as long as no other model uses them. A model in the bin still counts as a user, so a shared file goes with its last model;
+  - what you declared yourself, see below.
+- Declare design files that cannot be found that way in `trashSources`: `{ "my-project/exports/lid.stl": ["my-project/cad/lid.scad"], "my-figure.3mf": "my-figure" }`. The key is `project/path` of an STL, or the file name or series of a print; the value is a file or a folder, or a list of them, from a model folder or as a full path. A print in `versions/prints/` can have `sources` in its `.json` instead. A place outside the model folders is deleted only if `trashFolders` lists a folder that holds it.
+- Nothing is deleted when a listed file has changed, a listed folder has a new file, a drive is missing or a file cannot be removed: the model stays in the bin with the reason, and the server tries again later. Put the model back and delete it again to accept the changes. Files reached through a link that leads outside, a model folder itself, your home folder, a drive and this program's own folder are never deleted.
+- In a git project only the file in the working folder goes; nothing is committed. The list says when a file is in git, and when a repository has work that is nowhere else.
+- Works in Lumina's library are only hidden. Models that were put in the bin while `trashDays` was off are never deleted.
 
 ## Assembly sync
 
@@ -130,7 +145,7 @@ Install the development packages first with `npm install`. The tests use OpenSCA
 
 ## Updating the program
 
-Restart after changing `server.mjs`, `mesh.mjs`, `layouts.mjs`, `tune.mjs`, `tasks.mjs` or `zip.mjs`. Changes to `public/` or `layouts/` need no restart. `start` in `package.json` has flags that save memory; use the same ones when running it as a background service such as launchd.
+Restart after changing `server.mjs`, `mesh.mjs`, `layouts.mjs`, `tune.mjs`, `tasks.mjs`, `trash.mjs` or `zip.mjs`. Changes to `public/` or `layouts/` need no restart. `start` in `package.json` has flags that save memory; use the same ones when running it as a background service such as launchd.
 
 ## Lumina layered colours
 

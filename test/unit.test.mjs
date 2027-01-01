@@ -90,7 +90,7 @@ test("every Chinese text on the page and from the server has English", async () 
   const html = read("public/index.html").replace(/<style>[^]*<\/style>/, "");
   for (const [, a, b] of html.matchAll(/>([^<>]+)<|(?:title|aria-label|placeholder)="([^"]+)"/g)) { const k = (a ?? b).trim(); if (zh.test(k) && !/^快速鍵 .$/.test(k) && !words[k]) missing.push("index.html: " + k); }
   // The server: what it answers, with {x} where a value goes.
-  for (const f of ["server.mjs", "tune.mjs"]) for (const [, a, b] of code(f).matchAll(/"([^"\n]*)"|`([^`\n]*)`/g)) {
+  for (const f of ["server.mjs", "tune.mjs", "trash.mjs"]) for (const [, a, b] of code(f).matchAll(/"([^"\n]*)"|`([^`\n]*)`/g)) {
     const k = (a ?? b).replace(/\$\{.*\}/, "{x}");
     if (zh.test(k) && !/^--by=/.test(k) && !server[k]) missing.push(`${f}: ${k}`);
   }

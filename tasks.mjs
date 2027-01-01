@@ -11,7 +11,8 @@ export class Refused extends Error {}
 
 /** Where everything is: beside the program's own records unless the environment says otherwise. */
 export function places(env = process.env, home = path.join(homedir(), ".config", "models-viewer")) {
-  return { tasks: env.MODEL_TASKS_FILE || path.join(home, "tasks.jsonl"), printlog: env.MODELS_PRINTLOG || path.join(home, "printlog"), marks: env.MODELS_MARKS || path.join(home, "marks") };
+  const tasks = env.MODEL_TASKS_FILE || path.join(home, "tasks.jsonl");
+  return { tasks, deleted: path.join(path.dirname(tasks), "deleted.json"), printlog: env.MODELS_PRINTLOG || path.join(home, "printlog"), marks: env.MODELS_MARKS || path.join(home, "marks") };
 }
 const read = (file) => { try { return readFileSync(file, "utf8"); } catch (e) { if (e.code === "ENOENT") return null; throw e; } };
 const parse = (line) => { try { return JSON.parse(line); } catch { return null; } };
