@@ -73,7 +73,7 @@ const beside = (name, stem) => name.startsWith(stem) && /^(\.[A-Za-z0-9]{1,8}|\.
  *  roots: the folders with models. stores: folders in which the page keeps prints and versions. folders: others that the settings allow.
  *  never: this program, its data and the home folder. skip: names of folders that are not looked into. scads: every design that is known. */
 export class Finder {
-  constructor(world) { this.world = world; this.texts = new Map(); this.listings = new Map(); this.sets = new Map(); this.needed = new Map(); this.unread = []; }
+  constructor(world) { this.world = world; this.texts = new Map(); this.listings = new Map(); this.sets = new Map(); this.needed = new Map(); this.origins = new Map(); this.unread = []; }
   text(file) {
     if (!this.texts.has(file)) {
       let text = "";
@@ -163,6 +163,17 @@ export class Finder {
     }
     return null;
   }
+  /** Who still uses a file or folder of `unit`, by name: other models, and designs in other projects that are made from it, also by way of
+   *  another design. The list for the owner and the end of the time both ask here, so that what was said to stay does stay. */
+  users(unit, others, p, folder) {
+    const mine = this.belongs(unit), own = (f) => mine.has(f) || (folder && inside(f, p)) || unit.projects.some((d) => inside(f, d));
+    const strangers = this.world.scads.filter((f) => !own(f) && this.madeFrom(f).some((q) => q === p || (folder && inside(q, p))));
+    return [...new Set([...others.map((o) => this.usedBy(o, p, folder)).filter(Boolean), ...strangers.map((f) => path.basename(f))])];
+  }
+  madeFrom(file) {
+    if (!this.origins.has(file)) this.origins.set(file, [...this.closure([file])].filter((f) => f !== file));
+    return this.origins.get(file);
+  }
   // A folder on another drive than the one it is in is a drive of its own.
   drive(dir) { const up = path.dirname(dir); return up === dir || look(dir)?.dev !== look(up)?.dev; }
   /** Why this may never be deleted, or null. */
@@ -182,14 +193,11 @@ export class Finder {
   /** The list for one model: what goes, what stays because others use it, and what may belong to it without anything that says so. */
   plan(unit, others) {
     const going = [], shared = [], loose = [], mine = this.belongs(unit);
-    const users = (p, folder) => [...new Set(others.map((o) => this.usedBy(o, p, folder)).filter(Boolean))];
-    // A design elsewhere that is made from this one.
-    const strangers = (p, folder) => this.world.scads.filter((f) => !mine.has(f) && !(folder && inside(f, p)) && !unit.projects.some((d) => inside(f, d)) && this.parts(f).some((q) => q === p || (folder && inside(q, p)))).map((f) => path.basename(f));
     for (const [p, why] of mine) {
       const s = look(p), folder = Boolean(s?.isDirectory()), bad = this.forbidden(p, { folder, why });
       if (!s) { if (why === "設定裡登記的") loose.push({ path: p, why: "登記的檔案不在" }); continue; }
       if (bad) { loose.push({ path: p, why: bad, own: why === "模型檔" }); continue; }
-      const by = [...users(p, folder), ...strangers(p, folder)];
+      const by = this.users(unit, others, p, folder);
       (by.length ? shared : going).push({ path: p, why, ...(folder && { folder: true }), ...(by.length && { by }) });
     }
     // A file in a folder that goes as a whole is not listed again.
@@ -323,18 +331,18 @@ class Stay extends Error {} // with the reason, in the words of the page
 const sign = (s) => `${s.dev} ${s.ino} ${s.size} ${s.mtimeMs} ${s.ctimeMs}`;
 
 /** Look at everything on the list again. Returns what can be deleted now; throws Stay when nothing may be.
- *  `own`: the files that the model has now. `others`: every other model on the page or in the bin. */
-export async function inspect(entry, finder, others, own) {
+ *  `unit`: the model as it is now. `others`: every other model on the page or in the bin. */
+export async function inspect(entry, finder, others, unit) {
   const { items, shared } = entry.plan, say = (p) => path.basename(p), go = [];
   for (const d of finder.world.roots) if (!look(d) || !canRead(d)) throw new Stay("檔案所在的磁碟沒有接上，晚點會再試");
-  const listed = new Set(items.filter((x) => x.why === "模型檔").map((x) => x.path)), fresh = own.find((p) => !listed.has(p));
+  const listed = new Set(items.filter((x) => x.why === "模型檔").map((x) => x.path)), fresh = unit.own.find((p) => !listed.has(p));
   if (fresh) throw new Stay(`放進回收區之後有新的檔案，所以沒有刪：${say(fresh)}`);
   for (const x of [...items, ...shared]) {
     const s = look(x.path), b = (() => { try { return statSync(x.base); } catch { return null; } })();
     if (!b || b.ino !== x.ino) throw new Stay("檔案所在的磁碟沒有接上，晚點會再試");
     if (!s) { if (x.drive) throw new Stay("檔案所在的磁碟沒有接上，晚點會再試"); continue; } // somebody deleted it already
-    const by = others.map((o) => finder.usedBy(o, x.path, x.folder)).find(Boolean);
-    if (by && x.why === "模型檔") throw new Stay(`別的模型還在用它的檔案：${by}`);
+    const [by] = finder.users(unit, others, x.path, Boolean(x.folder));
+    if (by && x.why === "模型檔") throw new Stay(`還有別的模型或設計檔在用它的檔案：${by}`);
     if (by) continue;
     if (finder.forbidden(x.path, { folder: Boolean(x.folder), why: x.why }) || (x.folder && hasWorktrees(x.path))) throw new Stay(`這個檔案現在不能刪：${say(x.path)}`);
     try {

@@ -225,6 +225,58 @@ test("a declared folder with another model in it stays until that one is gone", 
   await later();
   assert.deepEqual([has("projects/p/a"), has("projects/p/b/two.stl")], [false, true]);
 });
+// A design without a model on the page, in another project, that is made from a file of project a.
+const borrowed = () => { put("projects/a/one.stl", box(5, 5, 5)); put("projects/a/one.scad", "include <lib.scad>\none();"); put("projects/a/lib.scad", "module one() { cube(5); }"); };
+test("a file that was shown as used by a design in another project is still there when the time is over", async () => {
+  borrowed(); put("projects/b/draft.scad", "include <../a/lib.scad>");
+  await open({ trashDays: 3 });
+  const plan = await remove(await model("one.stl"));
+  assert.deepEqual(plan.shared.map((x) => [x.name, x.by]), [["a/lib.scad", ["draft.scad"]]]);
+  assert.deepEqual((await later()).deleted, []);
+  assert.deepEqual(["one.stl", "one.scad", "lib.scad"].map((f) => has("projects/a/" + f)), [false, false, true]);
+});
+test("a design that uses one design by way of another keeps them both", async () => {
+  borrowed(); put("projects/a/deep.scad", "module deep() {}"); put("projects/a/one.scad", "include <lib.scad>\nuse <deep.scad>\none();");
+  put("projects/b/draft.scad", "include <../a/lib.scad>"); put("projects/c/middle.scad", "use <../a/one.scad>"); // by way of one.scad, c also needs deep.scad
+  await open({ trashDays: 3 });
+  const plan = await remove(await model("one.stl"));
+  assert.deepEqual(plan.going.filter((x) => !x.version).map((x) => x.name), ["a/one.stl"]);
+  assert.deepEqual(plan.shared.map((x) => [x.name, x.by.sort()]).sort(), [["a/deep.scad", ["middle.scad"]], ["a/lib.scad", ["draft.scad", "middle.scad"]], ["a/one.scad", ["middle.scad"]]]);
+  assert.deepEqual((await later()).deleted, []);
+  assert.deepEqual(["one.stl", "one.scad", "lib.scad", "deep.scad"].map((f) => has("projects/a/" + f)), [false, true, true, true]);
+});
+test("a design that starts using a file during the days keeps it, and keeps everything when it uses the model itself", async () => {
+  borrowed(); put("projects/d/solo.stl", box(4, 4, 4)); put("projects/d/solo.step", "s");
+  await open({ trashDays: 3 });
+  const plan = await remove(await model("one.stl"));
+  await remove(await model("solo.stl"));
+  assert.ok(plan.going.some((x) => x.name === "a/lib.scad"));
+  put("projects/b/draft.scad", "include <../a/lib.scad>"); put("projects/b/uses.scad", 'import("../d/solo.stl");');
+  const p = await later(3.01, () => !has("projects/a/one.stl") && Object.values(bin().entries).some((e) => e.stays));
+  assert.deepEqual([has("projects/a/one.stl"), has("projects/a/one.scad"), has("projects/a/lib.scad")], [false, false, true]);
+  assert.deepEqual(p.deleted.map((x) => x.stem), ["solo"]);
+  assert.match(p.deleted[0].note, /在用它的檔案：uses\.scad/);
+  assert.ok(has("projects/d/solo.stl") && has("projects/d/solo.step"));
+  rmSync(at("projects/b/uses.scad"));
+  assert.deepEqual((await later(0, () => !has("projects/d"))).deleted, []);
+  assert.equal(has("projects/d"), false);
+});
+test("a folder with a file that a design elsewhere uses stays whole", async () => {
+  put("projects/p2/solo.stl", box(3, 3, 3)); put("projects/cad/solo/part.scad", "cube(1);"); put("projects/cad/solo/deep/notes.txt", "n"); put("projects/b/draft.scad", "use <../cad/solo/part.scad>");
+  await open({ trashDays: 3, trashSources: { "p2/solo.stl": "cad/solo" } });
+  const plan = await remove(await model("solo.stl"));
+  assert.deepEqual(plan.shared.map((x) => [x.name, x.folder, x.by]), [["cad/solo", true, ["draft.scad"]]]);
+  assert.deepEqual((await later()).deleted, []);
+  assert.deepEqual([has("projects/p2"), has("projects/cad/solo/part.scad"), has("projects/cad/solo/deep/notes.txt")], [false, true, true]);
+});
+test("a file that was shown as used goes when nothing uses it any more", async () => {
+  borrowed(); put("projects/b/draft.scad", "include <../a/lib.scad>");
+  await open({ trashDays: 3 });
+  assert.deepEqual((await remove(await model("one.stl"))).shared.map((x) => x.name), ["a/lib.scad"]);
+  rmSync(at("projects/b/draft.scad"));
+  assert.deepEqual((await later()).deleted, []);
+  assert.equal(has("projects/a"), false);
+});
 test("a print goes with its own files only, and the download it came from", async () => {
   const { createHash } = await import("node:crypto"), sha = createHash("sha256").update("x").digest("hex"), name = `model-${"1".repeat(32)}.3mf`;
   for (const [c, label] of [[sha, "first"], ["b".repeat(64), "second"]]) for (const [end, body] of [[".3mf", "x"], [".png", "p"], [".glb", "g"], [".json", JSON.stringify({ name, at: 1, label, colors: [], sources: label === "first" ? ["gun/build.py"] : undefined })]]) put(`versions/prints/${c}${end}`, body);
@@ -298,7 +350,7 @@ test("putting back wins until the first file is deleted", async () => {
   const plan = await seal(await describe(new Finder(world).plan(unit, [])), world.roots), now = 1e12, entry = { at: now - 3 * 86400000, days: 3, ids: ["x"], info: {}, plan };
   // The clock: not a moment too soon, never sooner than was said, and never for an entry from the future.
   assert.deepEqual([dueAt(entry, 3), dueAt(entry, 1), dueAt(entry, 5), dueAt(entry, null), dueAt({ ...entry, days: undefined }, 3)], [now, now, now + 2 * 86400000, null, null]);
-  const write = (entries) => writeFileSync(file, JSON.stringify({ entries, gone: [] })), look = () => inspect(entry, new Finder(world), [], unit.own);
+  const write = (entries) => writeFileSync(file, JSON.stringify({ entries, gone: [] })), look = () => inspect(entry, new Finder(world), [], unit);
   write({ x: entry });
   const go = await look();
   write({}); // put back meanwhile
@@ -309,7 +361,7 @@ test("putting back wins until the first file is deleted", async () => {
   assert.deepEqual([log, has("projects/p/one.stl"), has("projects/p/one.step")], [[], true, true]);
   assert.match(readBin(file).entries.x.stays, /改過/);
   await assert.rejects(look(), Stay);
-  await assert.rejects(inspect(entry, new Finder(world), [{ ...unit, name: "user" }], unit.own), /別的模型還在用/);
+  await assert.rejects(inspect(entry, new Finder(world), [{ ...unit, name: "user" }], unit), /在用它的檔案：user/);
   put("projects/p/one.stl", box(5, 5, 5)); write({ x: entry });
   assert.equal(erase(file, "x", entry, await look(), (p) => log.push(p)), true);
   assert.deepEqual([log.map((p) => path.relative(dir, p)), readBin(file).entries], [["projects/p/one.step", "projects/p/one.stl", "projects/p"], {}]);

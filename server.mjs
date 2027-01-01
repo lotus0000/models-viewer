@@ -462,6 +462,7 @@ async function unitOf(hits, copy = false) {
   for (const k of ["projects", "slices", "tune", "declared"]) unit[k] = [...new Set(unit[k])];
   return unit;
 }
+const oldCopy = (h) => Boolean(h.entry && h.file && !bin.entries[h.entry]?.places); // in the bin by itself
 // Every other model, on the page or in the bin.
 function otherUnits(hits) {
   const groups = new Map();
@@ -470,7 +471,7 @@ function otherUnits(hits) {
     const key = h.entry ? `bin ${h.entry}` : h.file ? `key ${h.info.key}` : `id ${h.info.id}`;
     groups.set(key, [...(groups.get(key) || []), h]);
   }
-  return Promise.all([...groups.values()].map((g) => unitOf(g, Boolean(g[0].entry && !bin.entries[g[0].entry]?.places && g[0].file))));
+  return Promise.all([...groups.values()].map((g) => unitOf(g, oldCopy(g[0]))));
 }
 function finder() {
   const roots = [...new Set(ROOTS.map((r) => real(r.dir)))], some = (list) => list.filter(Boolean).map(real);
@@ -566,8 +567,8 @@ async function expire() {
     const due = dueAt(entry, DAYS);
     if (due === null || due > Date.now()) continue;
     try {
-      const hits = [...allFiles, ...allPictures].filter((h) => h.entry === id), own = hits.length ? (await unitOf(hits)).own : [];
-      const go = await inspect(entry, finder(), await otherUnits(hits), own);
+      const hits = [...allFiles, ...allPictures].filter((h) => h.entry === id), unit = hits.length ? await unitOf(hits, oldCopy(hits[0])) : { projects: [], own: [], slices: [], tune: [], versions: [], declared: [] };
+      const go = await inspect(entry, finder(), await otherUnits(hits), unit);
       if (!erase(BIN, id, entry, go, (p) => console.log(new Date().toISOString(), "deleted for good:", p))) { loadBin(); continue; }
       await (keeping = keeping.then(() => forgetVersions(hits)).catch((e) => console.error("versions", e.message)));
     } catch (e) {
