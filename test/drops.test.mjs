@@ -7,11 +7,12 @@ import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { deflateRawSync } from "node:zlib";
 import { LIMITS, MADE, read3mf, readStl } from "../convert.mjs";
+import { trimPng } from "../png.mjs";
 import { followers, foldersOf } from "../drops.mjs";
 import { takePictures } from "../shot.mjs";
 import { serve } from "../serve.mjs";
 import { LIMIT } from "./browser.mjs";
-import { bambu, box, boxMesh, COLOURS, drawn, plain3mf, png, RELS, sliced, zip } from "./site.mjs";
+import { bambu, box, boxMesh, COLOURS, drawn, layered, plain3mf, png, RELS, sliced, zip } from "./site.mjs";
 
 const TEMP = realpathSync(tmpdir()), made = [], started = [], NAME = "3D 模型";
 let dir, s;
@@ -96,6 +97,36 @@ test("what cannot be drawn is shown by the picture in the file, or named when th
   const only = await file3mf(sliced()); // sliced for printing, without the model
   assert.deepEqual([only.facts.picture, only.facts.slice.seconds], ["none", 3600]);
   assert.ok(only.facts.why);
+});
+// The sheet of a file with layered colours: the colour of its sides, its box, where the picture lies, and the picture.
+function sheet(glb) {
+  const size = glb.readUInt32LE(12), doc = JSON.parse(glb.subarray(20, 20 + size)), body = glb.subarray(28 + size), [solid, face] = doc.meshes[0].primitives;
+  const corners = ({ attributes: a }) => { const { min, max } = doc.accessors[a.POSITION], mm = (n) => Math.round(n * 1e5) / 100 + 0; return [[mm(min[0]), mm(-max[2]), mm(min[1])], [mm(max[0]), mm(-min[2]), mm(max[1])]]; };
+  const view = doc.bufferViews[doc.images[0].bufferView], colour = doc.materials[solid.material].pbrMetallicRoughness.baseColorFactor.slice(0, 3).map((n) => Math.round(n * 1000) / 1000);
+  return { colour, box: corners(solid), face: corners(face), picture: body.subarray(view.byteOffset, view.byteOffset + view.byteLength) };
+}
+test("colours made of thin layers: a sheet of the model's size with the picture on it, however many triangles there are", async () => {
+  const square = drawn(128, 128, (x, y) => (x < 24 || x >= 104 || y < 4 || y >= 124 ? [255, 255, 255] : [x, y, 90])), few = { ...LIMITS, triangles: 20, points: 10 };
+  const with3mf = async (how, limits = LIMITS) => { writeFileSync(at("one.3mf"), layered(how)); return read3mf(at("one.3mf"), { limits }); };
+  for (const limits of [LIMITS, few]) {
+    const { facts, glb } = await with3mf({ picture: square }, limits), s = sheet(glb);
+    assert.deepEqual([facts.picture, facts.stacked, facts.box, facts.why, facts.misses, facts.colors], ["glb", "picture", [40, 60, 2], undefined, undefined, COLOURS]);
+    assert.deepEqual([s.colour, s.box, s.face], [[1, 0, 0], [[100, 50, 0], [140, 110, 2]], [[100, 50, 2], [140, 110, 2]]]); // the sides are red, as the body is
+    assert.ok(s.picture.equals(trimPng(square)) && s.picture.readUInt32BE(16) === 80);
+  }
+  // turned by a quarter on the plate; the picture of another form keeps it, in the middle
+  const turned = sheet((await with3mf({ turn: "0 1 0 -1 0 0 0 0 1", picture: png(40, 40) })).glb);
+  assert.deepEqual([turned.box, turned.face], [[[40, 50, 0], [100, 90, 2]], [[50, 50, 2], [90, 90, 2]]]);
+  // what is transparent has the colour of the sides
+  const open = sheet((await with3mf({ picture: drawn(40, 60, (x) => [0, 0, 0, x === 20 ? 0 : 255], { type: 6 }) })).glb).picture;
+  assert.equal(open[25], 2);
+  const none = await with3mf({ picture: null });
+  assert.deepEqual([none.facts.picture, none.facts.stacked, Object.keys(read(none.glb))], ["glb", "filament", COLOURS]); // its shapes, in the filaments' colours
+  assert.match((await with3mf({ picture: null }, few)).facts.why, /太大/);
+  const plates = await with3mf({ plates: 2 });
+  assert.deepEqual([plates.facts.picture, plates.facts.why], ["png", "檔案裡有好幾盤疊色"]);
+  assert.match((await with3mf({}, { ...LIMITS, unpacked: 500 })).facts.why, /太大/);
+  assert.equal((await file3mf(bambu())).facts.stacked, undefined);
 });
 test("3MF files from other programs: units, copies, mirrored parts, colours of materials and of single triangles", async () => {
   const colours = '<basematerials id="5"><base name="a" displaycolor="#112233"/><base name="b" displaycolor="#445566FF"/></basematerials><m:colorgroup id="6"><m:color color="#778899"/></m:colorgroup>';

@@ -212,7 +212,7 @@ export async function takePictures({ model, views = [], cuts = [], at, radius, a
       await writeFile(file, Buffer.from(png, "base64"));
       files.push({ file, what });
     }
-    return { name: hit.name, where: hit.where, others: hit.others.map(({ id, where }) => ({ id, where })), ...made.facts, notes: [...(hit.model?.misses || []).map((x) => (english ? `${ENGLISH_WHY[x] || x}; the 3D view leaves that out` : `${x}，這裡的 3D 沒有畫出來`)), ...made.notes], files };
+    return { name: hit.name, where: hit.where, others: hit.others.map(({ id, where }) => ({ id, where })), ...made.facts, notes: [...(hit.model?.stacked === "picture" && hit.model.picture === "glb" ? [english ? "The colours are made of thin layers, so this is only a sheet of the model's size with the predicted picture on it: the volume and the sections are those of the sheet" : "這是疊色，所以只是和模型一樣大的薄板，貼上預測的成品圖；體積和剖面是薄板的"] : []), ...(hit.model?.misses || []).map((x) => (english ? `${ENGLISH_WHY[x] || x}; the 3D view leaves that out` : `${x}，這裡的 3D 沒有畫出來`)), ...made.notes], files };
   };
   const working = job();
   working.catch(() => {});

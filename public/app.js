@@ -833,7 +833,8 @@ function pictureInfo(m) {
   const [s] = m.slices, line = (textContent) => el("small", { textContent });
   const print = !s ? [] : m.type ? [s.seconds && t("列印約 {time}", { time: time(s) }), s.grams && `${s.grams.toFixed(s.grams < 10 ? 1 : 0)} g ${s.filament || ""}`.trim(), s.printer, s.plate] // a file from anywhere may leave something out
     : [t("列印約 {time}", { time: time(s) }), `${s.grams.toFixed(0)} g ${s.filament}`, s.printer, s.plate];
-  const lines = [...(s ? [line(print.filter(Boolean).join(" · "))] : []), ...(facts.length ? [line(facts.join(" · "))] : []), ...(m.type ? limits(m) : m.picture === "png" ? [line(t("這件作品沒有 3D 預覽，只顯示圖片"))] : [])];
+  const stacked = m.stacked && m.picture !== "none" ? [line(m.stacked === "picture" ? t("這是疊色，畫面是預測的成品顏色") : t("這是疊色，但檔案裡沒有圖片，所以畫面是線材原色，不是成品顏色"))] : [];
+  const lines = [...stacked, ...(s ? [line(print.filter(Boolean).join(" · "))] : []), ...(facts.length ? [line(facts.join(" · "))] : []), ...(m.type ? limits(m) : m.picture === "png" ? [line(t("這件作品沒有 3D 預覽，只顯示圖片"))] : [])];
   return [...(m.colors.length ? [colors] : []), ...(lines.length ? [el("div", { className: "facts" }, ...lines)] : []),
     ...(m.note ? [line(m.note)] : []), ...(apartBtn.hidden ? [] : [line(t("按「拆開」看零件怎麼接，點零件看名稱和在第幾盤"))]), ...(twistBtn.hidden ? [] : [line(t("按「扭動」再拖零件，關節會跟著轉；按「姿勢」換成擺好的姿勢"))]), actions(m), ...platesInfo(m),
     ...(m.steps?.length ? [el("details", { className: "steps", open: true, ontoggle: (e) => e.stopPropagation() }, el("summary", { textContent: t("列印步驟") }), el("ol", {}, ...m.steps.map((step) => el("li", { textContent: step }))))] : [])];

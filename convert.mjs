@@ -4,7 +4,7 @@
 import { readFile, rename, stat, writeFile } from "node:fs/promises";
 import { brotliCompressSync, constants } from "node:zlib";
 import { pack, wholeStl } from "./mesh.mjs";
-import { trimPng } from "./png.mjs";
+import { onColour, trimPng } from "./png.mjs";
 import { sliceFacts } from "./slices.mjs";
 import { openZip } from "./zip.mjs";
 
@@ -102,8 +102,9 @@ async function readSettings(zip) {
   return found;
 }
 
-// Every shape of the file, where it is placed, one list of triangles for each colour.
-async function readShapes(zip, settings, limits, misses) {
+// Every shape of the file, where it is placed, one list of triangles for each colour. With `boxes`, no shape is kept and `out` is a list with the
+// colour and the two corners of each part instead: that needs no memory, so the number of points and triangles does not matter.
+async function readShapes(zip, settings, limits, misses, boxes = false) {
   const objects = new Map(), colours = new Map(), items = [], read = new Set();
   let unpacked = 0, triangles = 0, points = 0;
   const main = await mainPart(zip);
@@ -118,10 +119,12 @@ async function readShapes(zip, settings, limits, misses) {
         if (closing || !mesh) return;
         const a = attributes(), p = [Number(a.x), Number(a.y), Number(a.z)];
         if (!p.every((n) => Math.abs(n * scale) < 1e6)) throw new Unfit(DAMAGED); // also when it is no number
+        if (boxes) { for (let k = 0; k < 3; k++) { const n = p[k] * scale; if (n < mesh.low[k]) mesh.low[k] = n; if (n > mesh.high[k]) mesh.high[k] = n; } return; }
         if (++points > limits.points) throw new Unfit(TOO_MUCH);
         mesh.points.push(p[0] * scale, p[1] * scale, p[2] * scale);
       } else if (tag === "triangle") {
         if (closing || !mesh) return;
+        if (boxes) { mesh.solid = true; return; }
         const a = attributes(), t = [Number(a.v1), Number(a.v2), Number(a.v3)], count = mesh.points.length / 3;
         if (!t.every((n) => Number.isInteger(n) && n >= 0 && n < count)) throw new Unfit(DAMAGED);
         if (++triangles > limits.triangles) throw new Unfit(TOO_MUCH);
@@ -139,7 +142,7 @@ async function readShapes(zip, settings, limits, misses) {
         const { id, type, pid, pindex } = attributes();
         objects.set(`${name} ${id}`, (object = { type, pid, pindex, components: [] }));
         if (empty) object = null;
-      } else if (tag === "mesh") { mesh = closing || empty || !object ? null : (object.mesh = { points: [], order: [], looks: new Map() }); }
+      } else if (tag === "mesh") { mesh = closing || empty || !object ? null : (object.mesh = { points: [], order: [], looks: new Map(), low: [Infinity, Infinity, Infinity], high: [-Infinity, -Infinity, -Infinity] }); }
       else if (tag === "component" && !closing && object) {
         const a = attributes();
         object.components.push({ part: a.path ? partName(a.path) : name, id: a.objectid, move: matrixOf(a.transform, scale) });
@@ -157,7 +160,7 @@ async function readShapes(zip, settings, limits, misses) {
   }
   await readPart(main);
 
-  const out = new Map(), low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
+  const out = boxes ? [] : new Map(), low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
   let copies = 0, placedTriangles = 0, placedPoints = 0;
   function bucket(colour) {
     if (!out.has(colour)) { if (out.size >= limits.colours) throw new Unfit("顏色太多"); out.set(colour, { points: [], order: [] }); }
@@ -199,6 +202,20 @@ async function readShapes(zip, settings, limits, misses) {
       }
     }
   }
+  // The corners are turned and not the points, so a part that is turned by less than a quarter gets a somewhat bigger box.
+  function addBox(mesh, m, filament) {
+    if (!mesh.solid || !(mesh.low[0] <= mesh.high[0])) return;
+    const from = [Infinity, Infinity, Infinity], to = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < 8; i++) {
+      const [x, y, z] = [0, 1, 2].map((k) => (i & (1 << k) ? mesh.high : mesh.low)[k]);
+      for (let c = 0; c < 3; c++) {
+        const n = x * m[c] + y * m[3 + c] + z * m[6 + c] + m[9 + c];
+        if (!(Math.abs(n) < 1e6)) throw new Unfit(DAMAGED);
+        from[c] = Math.min(from[c], n); to[c] = Math.max(to[c], n); low[c] = Math.min(low[c], n); high[c] = Math.max(high[c], n);
+      }
+    }
+    out.push({ colour: filament ?? null, low: from, high: to });
+  }
   async function place(part, id, move, config, depth) {
     if (++copies > limits.copies || depth > 30) throw new Unfit(TOO_MUCH);
     await readPart(part);
@@ -212,11 +229,12 @@ async function readShapes(zip, settings, limits, misses) {
       return;
     }
     if (!own && /^(other|support)$/.test(object.type)) return;
-    if (object.mesh) add(object.mesh, part, object, move, config ? settings.filaments[(own?.extruder || config.extruder || 1) - 1] ?? null : undefined);
+    const filament = config ? settings.filaments[(own?.extruder || config.extruder || 1) - 1] ?? null : undefined;
+    if (object.mesh) { if (boxes) addBox(object.mesh, move, filament); else add(object.mesh, part, object, move, filament); }
     for (const c of object.components) await place(c.part, c.id, then(c.move, move), config, depth + 1);
   }
   for (const { part, id, move } of items) await place(part, id, move, settings?.objects.get(id), 0);
-  return { out, size: low.map((n, k) => high[k] - n) };
+  return { out, low, high, size: low.map((n, k) => high[k] - n) };
 }
 // Where the model is: the file's own list says so.
 async function relations(zip) {
@@ -233,7 +251,7 @@ async function mainPart(zip) {
 
 const linear = (n) => (n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4);
 const GREY = "#C4C9CF"; // for a file that says no colour
-// A GLB is in metres with Y up.
+// A GLB is in metres with Y up. A shape with a `picture` (a PNG) has it on its points, which say with `uv` where on it they are.
 function glbOf(shapes) {
   const bodies = [], doc = { asset: { version: "2.0", generator: "models-viewer" }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }], meshes: [{ primitives: [] }], materials: [], accessors: [], bufferViews: [], buffers: [] };
   let at = 0;
@@ -244,7 +262,7 @@ function glbOf(shapes) {
     bodies.push(b); at += b.length;
     return doc.accessors.length - 1;
   };
-  for (const [colour, { points, order }] of shapes) {
+  for (const [colour, { points, order, picture, uv }] of shapes) {
     const p = new Float32Array(points.length), min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < p.length; i += 3) {
       p[i] = points[i] / 1000; p[i + 1] = points[i + 2] / 1000; p[i + 2] = -points[i + 1] / 1000;
@@ -253,12 +271,34 @@ function glbOf(shapes) {
     const rgb = [1, 3, 5].map((i) => linear(parseInt((colour || GREY).slice(i, i + 2), 16) / 255));
     doc.materials.push({ pbrMetallicRoughness: { baseColorFactor: [...rgb, 1], metallicFactor: 0 } });
     doc.meshes[0].primitives.push({ attributes: { POSITION: keep(p, { componentType: 5126, count: p.length / 3, type: "VEC3", min, max }) }, indices: keep(Uint32Array.from(order), { componentType: 5125, count: order.length, type: "SCALAR" }), material: doc.materials.length - 1 });
+    if (picture) {
+      doc.meshes[0].primitives.at(-1).attributes.TEXCOORD_0 = keep(Float32Array.from(uv), { componentType: 5126, count: uv.length / 2, type: "VEC2" });
+      const b = Buffer.concat([picture, Buffer.alloc((4 - (picture.length % 4)) % 4)]);
+      doc.bufferViews.push({ buffer: 0, byteOffset: at, byteLength: picture.length });
+      bodies.push(b); at += b.length;
+      doc.images = [{ bufferView: doc.bufferViews.length - 1, mimeType: "image/png" }]; doc.textures = [{ source: 0 }];
+      doc.materials.at(-1).pbrMetallicRoughness = { baseColorTexture: { index: 0 }, metallicFactor: 0 };
+    }
   }
   doc.buffers.push({ byteLength: at });
   const json = Buffer.from(JSON.stringify(doc)), text = Buffer.concat([json, Buffer.alloc((4 - (json.length % 4)) % 4, 32)]), head = Buffer.alloc(20), more = Buffer.alloc(8);
   head.writeUInt32LE(0x46546c67, 0); head.writeUInt32LE(2, 4); head.writeUInt32LE(28 + text.length + at, 8); head.writeUInt32LE(text.length, 12); head.writeUInt32LE(0x4e4f534a, 16);
   more.writeUInt32LE(at, 0); more.writeUInt32LE(0x004e4942, 4);
   return Buffer.concat([head, text, more, ...bodies]);
+}
+// A sheet as big as the model with the picture on it, for colours that come from thin layers on top of each other: the filaments' own
+// colours would be wrong. Its sides have the colour of the part with the biggest box, which is what one sees of it from the side.
+function sheetOf(parts, low, high, png) {
+  const bulk = (p) => p.high.reduce((n, x, k) => n * (x - p.low[k]), 1), colour = parts.reduce((a, b) => (bulk(b) > bulk(a) ? b : a)).colour || GREY;
+  const [x0, y0, z0] = low, [x1, y1, z1] = high, wide = (x1 - x0) / (y1 - y0), own = png.readUInt32BE(16) / png.readUInt32BE(20);
+  // A picture of nearly the same form fills the sheet. Another one keeps its form and lies in the middle.
+  const fits = Math.abs(Math.log(own / wide)) < 0.03, dx = fits || own > wide ? 0 : ((x1 - x0) * (1 - own / wide)) / 2, dy = fits || own < wide ? 0 : ((y1 - y0) * (1 - wide / own)) / 2;
+  const inner = [[x0 + dx, y0 + dy], [x1 - dx, y0 + dy], [x1 - dx, y1 - dy], [x0 + dx, y1 - dy]].map(([x, y]) => [x, y, z1]);
+  const outer = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], points = [...outer.map(([x, y]) => [x, y, z0]), ...outer.map(([x, y]) => [x, y, z1]), ...inner];
+  const order = [0, 2, 1, 0, 3, 2], ring = (from, to) => { for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; order.push(from + i, from + j, to + j, from + i, to + j, to + i); } };
+  ring(0, 4);
+  if (!fits) ring(4, 8); // around the picture
+  return glbOf([[colour, { points: points.flat(), order }], [null, { points: inner.flat(), order: [0, 1, 2, 0, 2, 3], uv: [0, 1, 1, 1, 1, 0, 0, 0], picture: onColour(png, colour) }]]);
 }
 // The picture of the first plate, or the one that the file has of itself. Only a PNG of a sensible size, and without its empty margins.
 async function pictureIn(zip, settings) {
@@ -291,8 +331,18 @@ export async function read3mf(file, { limits = LIMITS, early = async () => {} } 
     if (facts.slice?.filaments) facts.colors = [...new Set(facts.slice.filaments.map((f) => f.color))];
     if (settings?.plates > 1) facts.plates = settings.plates;
     if (png) facts.picture = "png";
+    const stacked = zip.has("Metadata/lumina_materials.json"); // colours made of thin layers: see sheetOf
+    if (stacked) facts.stacked = png ? "picture" : "filament";
     await early({ facts: { ...facts, why: "檔案讀到一半失敗" }, png });
     try {
+      if (stacked && png) {
+        if (settings?.plates > 1) throw new Unfit("檔案裡有好幾盤疊色"); // and a picture of only one
+        const { out, low, high, size } = await readShapes(zip, settings, limits, misses, true);
+        if (!out.length || !size.every((n) => n > 0)) throw new Unfit("檔案裡沒有 3D 形狀");
+        const glb = sheetOf(out, low, high, png);
+        Object.assign(facts, { picture: "glb", box: size.map((n) => Math.round(n * 1000) / 1000), colors: [...new Set(out.map((p) => p.colour).filter(Boolean))] });
+        return { facts, glb };
+      }
       const { out, size } = await readShapes(zip, settings, limits, misses);
       const shapes = [...out].filter(([, { order }]) => order.length);
       if (!shapes.length || !(Math.hypot(...size) > 0)) throw new Unfit("檔案裡沒有 3D 形狀");

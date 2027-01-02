@@ -120,5 +120,18 @@ export function bambu({ paint = "", kind, sliced = false, picture = true, files 
     ...(picture && { "Metadata/plate_1.png": png(), "Metadata/plate_2.png": png(32, 32) }), ...files,
   }, {}, true);
 }
+// A file the way Lumina saves it: a print of 40 x 60 x 2, a thick body in filament 1 and two thin layers of 2 and 3 on it, whose colours add up to
+// what `picture` shows. `turn`: how it lies on the plate. `many`: how often the triangles of the body are there.
+export function layered({ picture = drawn(128, 128, (x, y) => (x < 24 || x >= 104 || y < 4 || y >= 124 ? [255, 255, 255] : y < 64 ? [250, 60, 140] : [40, 40, 90])), turn = "1 0 0 0 1 0 0 0 1", many = 1, plates = 1 } = {}) {
+  const setting = (key, value) => `<metadata key="${key}" value="${value}"/>`, mesh = (w, d, h) => boxMesh(w, d, h), body = mesh(40, 60, 1.6);
+  const parts = [many > 1 ? body.replace(/<triangles>([^]*)<\/triangles>/, (_, t) => `<triangles>${t.repeat(many)}</triangles>`) : body, mesh(40, 60, 0.4), mesh(30, 50, 0.4)];
+  return zip({
+    "_rels/.rels": RELS, "Metadata/lumina_materials.json": "{}", ...(picture && { "Metadata/plate_1.png": picture }),
+    "3D/3dmodel.model": MODEL(`<resources><object id="9" type="model"><components>${parts.map((_, i) => `<component p:path="/3D/Objects/object_1.model" objectid="${i + 1}" transform="1 0 0 0 1 0 0 0 1 ${i === 2 ? "5 5" : "0 0"} ${i ? 1.6 : 0}"/>`).join("")}</components></object></resources><build><item objectid="9" transform="${turn} 100 50 0"/></build>`),
+    "3D/Objects/object_1.model": MODEL(`<resources>${parts.map((m, i) => `<object id="${i + 1}" type="model">${m}</object>`).join("")}</resources><build/>`),
+    "Metadata/model_settings.config": `<config><object id="9">${setting("extruder", 1)}${parts.map((_, i) => `<part id="${i + 1}" subtype="normal_part">${setting("extruder", i + 1)}</part>`).join("")}</object>${`<plate>${setting("plater_id", 1)}</plate>`.repeat(plates)}</config>`,
+    "Metadata/project_settings.config": JSON.stringify({ filament_colour: COLOURS }),
+  }, {}, true);
+}
 // A 3MF from any other program: one part with everything in it.
 export const plain3mf = (resources, build, unit = "millimeter", more = {}) => zip({ "_rels/.rels": RELS, "3D/3dmodel.model": `<?xml version="1.0"?><model unit="${unit}" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02"><resources>${resources}</resources><build>${build}</build></model>`, ...more }, {}, true);

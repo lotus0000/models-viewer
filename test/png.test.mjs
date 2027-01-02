@@ -1,7 +1,7 @@
 // The empty margins of the pictures that slicers put in their files.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readPng, trimPng } from "../png.mjs";
+import { onColour, readPng, trimPng } from "../png.mjs";
 import { drawn, png } from "./site.mjs";
 
 // A shape of 20 x 40 in a square of 64, at (22, 10), with another colour in every pixel.
@@ -27,9 +27,20 @@ test("white margins go when nothing is transparent, also when they are not quite
   trimmed(square([255, 255, 255, 255], (x, y) => [...shade(x, y), 255], { type: 6 }), (x, y) => [...shade(x, y), 255]);
   trimmed(square([250], (x) => [x], { type: 0 }), (x) => [x]);
   trimmed(square([1], () => [0], { type: 3, more: { PLTE: [200, 0, 0, 255, 255, 255] } }), () => [0]);
-  trimmed(drawn(64, 64, (x, y) => (inside(x, y) ? shade(x, y) : [252 + (x % 3), 253, 254])), shade);
+  trimmed(drawn(64, 64, (x, y) => (inside(x, y) ? shade(x, y) : [254 + (x % 2), 254, 255])), shade);
   // a shape that reaches the top and the bottom loses the sides only
   trimmed(drawn(64, 64, (x, y) => (x >= 22 && x < 42 ? shade(x, y) : [255, 255, 255])), shade, [20, 64, 22, 0]);
+});
+test("the off-white edge of a print is not taken for the white around it", () => {
+  const card = (x, y) => (x > 30 && x < 34 ? [0, 0, 0] : [255, 254, 253]);
+  trimmed(square([255, 255, 255], card), card);
+});
+test("on a ground of one colour nothing stays transparent", () => {
+  const r = readPng(onColour(drawn(20, 20, (x) => [200, 100, 0, x < 10 ? 0 : x < 15 ? 51 : 255], { type: 6, more: { gAMA: [0, 0, 177, 143] } }), "#0000FF"));
+  assert.deepEqual([r.type, r.all.map((c) => c.name).join(), ...[0, 12, 19].map((x) => [...r.pixels.subarray(x * 3, x * 3 + 3)])], [2, "IHDR,gAMA,IDAT,IEND", [0, 0, 255], [40, 20, 204], [200, 100, 0]]);
+  const two = readPng(onColour(drawn(20, 20, (x) => [x % 2], { type: 3, more: { PLTE: [9, 8, 7, 255, 255, 255], tRNS: [255, 0] } }), "#102030"));
+  assert.deepEqual([...two.pixels.subarray(0, 6)], [9, 8, 7, 16, 32, 48]);
+  for (const body of [png(), drawn(20, 20, () => [1, 2, 3, 255], { type: 6 }), Buffer.alloc(50)]) assert.ok(onColour(body, "#FFFFFF").equals(body));
 });
 test("what is no margin stays as it is", () => {
   same(png(), "one colour that is not white");

@@ -86,7 +86,7 @@ function wrong(x, s, name) {
 const short = (n, digits = 2) => String(Number(n.toFixed(digits)) || 0), dims = (size) => `${size.map((n) => short(n)).join(" x ")} mm`;
 const when = (at) => new Date(at).toLocaleString("sv").slice(0, 16), bare = (name) => name.replace(/\.stl$/i, "").toLowerCase(), short3mf = (m) => m.type === "3MF" && m.name.replace(/(\.gcode)?\.3mf$/i, "");
 // What can be done with a file from the drop folder that is not an ordinary STL.
-const kindOf = (m) => m.busy ? "just put there, not ready yet" : m.picture === "none" ? `cannot be shown: ${WHY[m.why] || m.why}` : m.picture === "png" ? `3MF, only the picture in the file: ${WHY[m.why] || m.why}` : m.type === "3MF" ? "3MF, in its own colours; no earlier versions are kept" : "";
+const kindOf = (m) => m.busy ? "just put there, not ready yet" : m.picture === "none" ? `cannot be shown: ${WHY[m.why] || m.why}` : m.picture === "png" ? `3MF, only the picture in the file: ${WHY[m.why] || m.why}` : m.stacked === "picture" ? "3MF with colours made of thin layers: shown as a sheet of its size with the predicted picture on it, not its real shape" : m.type === "3MF" ? "3MF, in its own colours; no earlier versions are kept" : "";
 
 /** Answer MCP messages. `open()` gives the page, starting it if needed: { url, records }. Returns a function that ends it. */
 export function serveMcp({ open, input = process.stdin, output }) {

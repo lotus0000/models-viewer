@@ -5,8 +5,8 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { findChrome, takePictures } from "../shot.mjs";
 import { openPage, startChrome } from "./browser.mjs";
-import { trimPng } from "../png.mjs";
-import { bambu, box, drawn, png, site, zip } from "./site.mjs";
+import { readPng, trimPng } from "../png.mjs";
+import { bambu, box, drawn, layered, png, site, zip } from "./site.mjs";
 
 const skip = !existsSync(findChrome()) && "Chrome is not installed", PHONE = { width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }, WIDE = { width: 1280, height: 860 };
 let browser, s;
@@ -34,6 +34,12 @@ async function choose(p, name, words = name) {
   await p.evaluate((n) => [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith(n)).click(), name);
   await details(p, words);
   await p.evaluate(() => { document.querySelector("#info details").open = true; });
+}
+// The colours at these places of the window.
+async function seen(p, ...places) {
+  await new Promise((r) => setTimeout(r, 400));
+  const { pixels, w, n } = readPng(Buffer.from(await p.screenshot()));
+  return places.map(([x, y]) => [...pixels.subarray((y * w + x) * n, (y * w + x) * n + 3)]);
 }
 const info = (p) => p.$eval("#info", (e) => e.innerText);
 
@@ -106,14 +112,11 @@ test("the picture in a file is shown without its empty sides, and what is transp
     return [w, h, one.filter((v, i) => v !== two[i]).length];
   }, clear.toString("base64"), trimPng(clear).toString("base64"));
   assert.deepEqual(unlike, [99, 199, 0]);
-  const seen = () => p.evaluate(async () => { // the colours along the middle of the view, from the left
-    const c = document.querySelector("canvas"), pen = new OffscreenCanvas(c.width, c.height).getContext("2d");
-    await new Promise((done) => requestAnimationFrame(() => { dispatchEvent(new Event("resize")); pen.drawImage(c, 0, 0); done(); }));
-    return [0.02, 0.5].map((x) => [...pen.getImageData(Math.round(c.width * x), c.height >> 1, 1, 1).data.slice(0, 3)]);
-  });
   await choose(p, "clear.3mf", "手動塗");
-  const [side, middle] = await seen();
+  const [side, middle, left, right] = await seen(p, [660, 430], [960, 430], [870, 430], [1050, 430]);
   assert.deepEqual(middle, side); // the hole in the ring is the backdrop, not a grey or white patch
+  assert.ok(left[0] > 180 && left[2] < 100, left.join());
+  assert.ok(right[0] < left[0] - 40 && right[0] > side[0] + 40, right.join()); // half of it and half of the backdrop
   await shot(p, "drop-wide-clear");
   await p.evaluate(() => { for (const d of document.querySelectorAll("#list details")) d.open = true; }); // only what is in view gets one
   // the small picture in the list: its corner and its middle are open
@@ -127,6 +130,25 @@ test("the picture in a file is shown without its empty sides, and what is transp
   assert.deepEqual(small, [0, 0]);
   await choose(p, "white.3mf", "手動塗");
   await shot(p, "drop-wide-white");
+  await p.close();
+});
+test("colours made of thin layers are shown as the picture on a sheet that can be turned", { skip }, async () => {
+  await paste("疊色/layered.3mf", layered());
+  await paste("疊色/without.3mf", layered({ picture: null }));
+  const p = await visit(WIDE);
+  await choose(p, "layered.3mf", "4.00");
+  assert.match(await info(p), /4\.00\s+寬\s+6\.00\s+高\s+0\.20[^]*這是疊色，畫面是預測的成品顏色/);
+  await shot(p, "drop-wide-layered");
+  const [side, top, bottom] = await seen(p, [660, 430], [960, 300], [960, 560]);
+  assert.ok(top[0] > 200 && top[1] < 120 && top[2] > 100, top.join()); // the picture, and no filament's colour
+  assert.ok(bottom[2] > bottom[0] + 20 && bottom[0] > side[0] + 20 && bottom[2] < 150, bottom.join());
+  await p.evaluate(() => { for (const d of document.querySelectorAll("#list details")) d.open = true; });
+  await p.waitForFunction(() => [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith("layered.3mf")).querySelector(".thumb i").style.backgroundImage);
+  await shot(p, "drop-wide-layered-list");
+  await choose(p, "without.3mf", "線材原色");
+  const r = await takePictures({ model: "layered", url: s.url, out: process.env.SHOTS || path.join(s.dir, "shots"), views: ["iso"], english: true });
+  assert.deepEqual([r.size.map(Math.round), Math.round(r.volume), r.openEdges, r.files.length], [[40, 60, 2], 4800, 0, 1]);
+  assert.match(r.notes.join(), /sheet of the model's size/);
   await p.close();
 });
 test("on a phone, and in English", { skip }, async () => {

@@ -2,7 +2,7 @@
 import { crc32, deflateSync, inflateSync } from "node:zlib";
 
 const SIGN = Buffer.from("89504e470d0a1a0a", "hex"), BYTES = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }; // bytes of a pixel, for each colour type
-const SMALLEST = 16, WHITE = 240, NEAR = 4; // pixels a side; the darkest white; how far a margin may be from the colour of its corner
+const SMALLEST = 16, WHITE = 240, NEAR = 1; // pixels a side; the darkest white; how far a margin may be from the colour of its corner: the off-white of a print starts right after that
 const nearest = (a, b, c) => { const p = a + b - c, x = Math.abs(p - a), y = Math.abs(p - b), z = Math.abs(p - c); return x <= y && x <= z ? a : y <= z ? b : c; };
 
 function chunks(body) {
@@ -64,6 +64,24 @@ function cut({ all, w, n, type, pixels }, left, top, wide, high) {
   head.writeUInt32BE(wide, 0); head.writeUInt32BE(high, 4);
   const first = all.findIndex((c) => c.name === "IDAT"), rest = (list) => list.filter((c) => c.name !== "IDAT").map((c) => c.whole);
   return Buffer.concat([SIGN, chunk("IHDR", head), ...rest(all.slice(1, first)), chunk("IDAT", deflateSync(raw)), ...rest(all.slice(first))]);
+}
+/** The picture as it looks on a ground of this colour (#RRGGBB). The same bytes when nothing in it is transparent, and when it cannot be read here. */
+export function onColour(body, ground) {
+  try {
+    const png = readPng(body), { w, h, n, type, pixels } = png || {}, part = (name) => png.all.find((c) => c.name === name)?.data;
+    const clear = type === 3 && part("tRNS"), colours = type === 3 && part("PLTE");
+    if (!png || !(clear || type === 4 || type === 6)) return body;
+    const under = [1, 3, 5].map((i) => parseInt(ground.slice(i, i + 2), 16)), flat = Buffer.alloc(w * h * 3), head = Buffer.from(png.all[0].data);
+    let open = false;
+    for (let i = 0; i < w * h; i++) {
+      const a = (clear ? clear[pixels[i]] ?? 255 : pixels[i * n + n - 1]) / 255;
+      if (a < 1) open = true;
+      for (let k = 0; k < 3; k++) flat[i * 3 + k] = Math.round((clear ? colours[pixels[i] * 3 + k] : pixels[i * n + (type === 6 ? k : 0)]) * a + under[k] * (1 - a));
+    }
+    if (!open) return body;
+    head[9] = 2;
+    return cut({ all: [{ name: "IHDR", data: head }, ...png.all.filter((c) => /^(gAMA|cHRM|sRGB|IDAT|IEND)$/.test(c.name))], w, n: 3, type: 2, pixels: flat }, 0, 0, w, h);
+  } catch { return body; }
 }
 /** The picture without its transparent margins, or without white ones when nothing in it is transparent. The same bytes when there is nothing
  *  to cut, when too little would stay, and when it cannot be read here. */
