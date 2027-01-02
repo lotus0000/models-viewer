@@ -83,7 +83,7 @@ Name one or more folders in `config.json`, and every `.stl` and `.3mf` you put t
 - Limits: 500 MB for a file, 800 MB unpacked, 3 million triangles, 64 colours, and 2 minutes to make it ready. A file over a limit, or a broken one, stays in the list with the reason and can be downloaded.
 - When you rename or move a file inside these folders, its tasks, marks and print records go with it, as long as the content is the same and the old place is empty. The task gets a note about it. A task about several models follows only if they all went to the same folder. If you change the content and the name between two looks, it is a new model.
 - Two files with the same content are two models.
-- The recycle bin works as for other models. With `trashDays` on, only the file itself goes, and a sub-folder when nothing is left in it. The folder itself and files of other kinds always stay. A file you put back in an emptied place is a new model.
+- The recycle bin works as for other models. With `trashDays` on, only the file itself goes, and a sub-folder when nothing is left in it. The folder itself and files of other kinds always stay. It must still be the very file you deleted: when a file there was renamed, moved, copied or changed since, even one with the same name and content, nothing is deleted and that file is on the page as a model of its own. Opening or tagging the file in Finder can count as a change too.
 - No earlier versions of a 3MF are kept. `model-tasks shot` and the MCP tools find these models by file name; a 3MF that has only a picture gives that picture, without sizes.
 - Which file is which is in `drops.json`, beside `tasks.jsonl`. The converted models are in `versions/drops/`; you may delete that folder, and it is made again.
 

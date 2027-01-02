@@ -54,6 +54,9 @@ export const nameOf = ({ info }) => (info.figure ? JSON.stringify([info.title, i
 const inside = (p, dir) => p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
 const look = (p) => { try { return lstatSync(p); } catch { return null; } };
 export const real = (p) => { try { return realpathSync(p); } catch { return path.resolve(p); } };
+/** Which file this is, and that nobody touched it: its number on the drive, when it was made, its size, and when its content and its name or anything else last changed. */
+export const signFrom = (s) => [s.ino, s.birthtimeNs, s.size, s.mtimeNs, s.ctimeNs].join(" ");
+export const signOf = (p) => { try { return signFrom(lstatSync(p, { bigint: true })); } catch { return ""; } };
 const names = (dir) => { try { return readdirSync(dir, { withFileTypes: true }); } catch { return []; } };
 const SCRIPT = /\.(py|sh|js|mjs|cjs|ts|jscad|bat|ps1)$/i, SCAD = /\.scad$/i, CAD = /\.(scad|step|stp|f3d|fcstd|blend|jscad)$/i, WORDS = /\.(md|txt|html)$/i;
 const quote = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -368,6 +371,10 @@ export async function inspect(entry, finder, others, unit) {
   for (const d of finder.world.roots) if (!look(d) || !canRead(d)) throw new Stay("檔案所在的磁碟沒有接上，晚點會再試");
   const listed = new Set(items.filter((x) => x.why === "模型檔").map((x) => x.path)), fresh = unit.own.find((p) => !listed.has(p));
   if (fresh) throw new Stay(`放進回收區之後有新的檔案，所以沒有刪：${say(fresh)}`);
+  // In a drop folder the owner moves and renames files by hand, so a file with the name and the content of the deleted one may be another one, which was kept.
+  // `sign` says which one was deleted. Without it nothing is deleted.
+  const own = (x) => x.why === "模型檔", hand = entry.sign !== undefined || items.some((x) => own(x) && (finder.world.drops || []).some((d) => inside(x.path, d)));
+  for (const x of hand ? items.filter(own) : []) if (typeof entry.sign !== "string" || !entry.sign || (look(x.path) && signOf(x.path) !== entry.sign)) throw new Stay(`這個位置的檔案不一定是當時刪除的那一個，所以沒有刪：${say(x.path)}`);
   for (const x of [...items, ...shared]) {
     const s = look(x.path), b = (() => { try { return statSync(x.base); } catch { return null; } })();
     if (!b || b.ino !== x.ino) throw new Stay("檔案所在的磁碟沒有接上，晚點會再試");
@@ -383,7 +390,7 @@ export async function inspect(entry, finder, others, unit) {
         go.push({ ...x, all, s, above: finder.above(x.path, x.why) });
       } else {
         if (await hashOf(x.path) !== x.hash) throw new Stay(`放進回收區之後改過，所以沒有刪：${say(x.path)}`);
-        go.push({ ...x, s, above: finder.above(x.path, x.why) });
+        go.push({ ...x, s, ...(hand && own(x) && { sign: entry.sign }), above: finder.above(x.path, x.why) });
       }
       accessSync(path.dirname(x.path), constants.W_OK);
     } catch (e) { if (e instanceof Stay) throw e; throw new Stay(`刪不掉，晚點會再試：${say(x.path)}`); }
@@ -401,7 +408,7 @@ export function erase(file, id, entry, go, log, now = Date.now()) {
     if (!mine || JSON.stringify(mine) !== JSON.stringify(entry)) return false; // put back, or changed, a moment ago
     const same = (p, s) => { const n = look(p); return n && sign(n) === sign(s) && real(path.dirname(p)) === path.dirname(p); };
     for (const x of go) {
-      const changed = !same(x.path, x.s) || (x.folder && x.all.files.some((f) => !same(path.join(x.path, f.rel), f.s)));
+      const changed = !same(x.path, x.s) || (x.sign && signOf(x.path) !== x.sign) || (x.folder && x.all.files.some((f) => !same(path.join(x.path, f.rel), f.s)));
       if (changed) { mine.stays = `放進回收區之後改過，所以沒有刪：${path.basename(x.path)}`; return false; }
     }
     const failed = [], remove = (p) => { try { unlinkSync(p); log(p); return true; } catch (e) { if (e.code === "ENOENT") return true; failed.push(p); return false; } };

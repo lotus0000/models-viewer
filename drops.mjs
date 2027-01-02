@@ -5,16 +5,19 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { mkdir, open, readdir, readFile, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { MADE } from "./convert.mjs";
-import { hashOf } from "./trash.mjs";
+import { hashOf, signFrom, signOf } from "./trash.mjs";
 
 const SETTLED = 1500; // ms that the size and time of a file must stay the same
 const PATIENCE = 30000; // the same for a file that ends too early: a slow copy may stand still for a while
 const TIME = 120000; // for making one file ready
 const AGAIN = 60000; // a file that could not be read is tried again
 const UNFINISHED = /\.(download|crdownload|part|partial|opdownload)$/i; // Safari's downloads are folders
+// Of two signs (trash.mjs): the same file, perhaps under another name; and alike in everything but the number that the drive gives a file.
+const sameFile = (a = "", b = "") => !a.startsWith("0 ") && a.split(" ").length === 5 && a.slice(0, a.lastIndexOf(" ")) === b.slice(0, b.lastIndexOf(" "));
+const alike = (a = "", b = "") => a.includes(" ") && a.slice(a.indexOf(" ")) === b.slice(b.indexOf(" "));
 const nfc = (s) => s.normalize("NFC"); // a Mac may keep é as two characters
 const inside = (p, dir) => p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
 
@@ -76,9 +79,10 @@ export function followers(tasks, files) {
 export class Drops {
   /** folders: from foldersOf(). file: drops.json. cache: where the results go. meshes: where the page's mesh files are. skip: names of folders
    *  that are left out. others: folders with models that are listed already. taken(id): this model is in the recycle bin or was deleted for good.
+   *  binned(id): the sign of the file that was deleted on the page, as long as that model is in the bin.
    *  moved(files): called after a file was recognised at another place. */
-  constructor({ folders, file, cache, meshes, skip = [], others = [], taken = () => false, moved = () => {} }) {
-    Object.assign(this, { file, cache, meshes, taken, moved, skip: new Set(skip), others: new Set(others), folders: folders.map((f) => ({ ...f, sure: false, missing: false, unread: false })) });
+  constructor({ folders, file, cache, meshes, skip = [], others = [], taken = () => false, binned = () => undefined, moved = () => {} }) {
+    Object.assign(this, { file, cache, meshes, taken, binned, moved, skip: new Set(skip), others: new Set(others), folders: folders.map((f) => ({ ...f, sure: false, missing: false, unread: false })) });
     this.files = new Map(); this.designs = []; this.unread = []; this.looking = null; this.lookedAt = 0; this.reading = Promise.resolve(); this.making = Promise.resolve(); this.results = new Map(); this.working = 0; this.timer = null;
     this.records = {};
     try { this.records = JSON.parse(readFileSync(file, "utf8")) || {}; } catch (e) {
@@ -109,8 +113,8 @@ export class Drops {
       if (!e.isFile()) return; // also a link
       if (/\.scad$/i.test(e.name)) this.designs.push(p);
       if (!/\.(stl|3mf)$/i.test(e.name)) return;
-      const s = await stat(p).catch(() => null);
-      if (s?.size) found.set(p, { file: p, folder, rel: path.relative(folder.dir, p), size: s.size, mtime: s.mtimeMs, ino: s.ino, tag: `${s.size}:${s.mtimeMs}` }); // an empty one is a place kept by a browser
+      const [s, exact] = await Promise.all([stat(p), lstat(p, { bigint: true })]).catch(() => []);
+      if (s?.size) found.set(p, { file: p, folder, rel: path.relative(folder.dir, p), size: s.size, mtime: s.mtimeMs, sign: signFrom(exact), tag: `${s.size}:${s.mtimeMs}` }); // an empty one is a place kept by a browser
     }));
   }
   async #look() {
@@ -120,13 +124,14 @@ export class Drops {
     this.found = found;
     let changed = false;
     for (const [p, f] of found) {
-      const old = this.files.get(p);
-      if (old?.tag === f.tag) continue;
-      const entry = { ...f, ...describe(f.folder, f.rel), since: now, ready: old?.ready || null }, rec = Object.hasOwn(this.records, p) ? this.records[p] : null;
+      const old = this.files.get(p), rec = Object.hasOwn(this.records, p) ? this.records[p] : null;
+      const other = Boolean(rec && this.#other(f, rec)); // its model was deleted on the page, and this is not that file: it may be one that the owner kept
+      if (old?.sign === f.sign && old.tag === f.tag && !(other && old.ready?.id === rec.id)) continue;
+      const entry = { ...f, ...describe(f.folder, f.rel), since: now, ready: other ? null : old?.ready || null, not: other ? rec.id : old?.not };
       this.files.set(p, entry); // while a file is replaced, its model stays as it was
-      if (old) continue;
+      if (old && !other) continue;
       // Known from before this program started, or the same file (not a copy) under another name: nothing to wait for.
-      const was = rec?.tag === f.tag ? rec : Object.entries(this.records).find(([q, r]) => q !== p && r.tag === f.tag && r.ino === f.ino && this.#left(q))?.[1];
+      const was = rec?.sign === f.sign ? rec : Object.entries(this.records).find(([q, r]) => q !== p && sameFile(r.sign, f.sign) && this.#left(q))?.[1];
       if (was) { this.#know(entry, was.hash); changed = true; }
     }
     for (const p of this.files.keys()) if (!found.has(p)) this.files.delete(p);
@@ -136,13 +141,21 @@ export class Drops {
     }
     if (changed) this.#save();
     for (const entry of this.files.values()) {
-      const known = entry.ready?.tag === entry.tag;
+      const known = entry.ready?.sign === entry.sign;
       if (entry.busy || (known && entry.ready.made) || entry.failed > now - AGAIN) continue;
       if (known || now - entry.since >= SETTLED) this.#arrived(entry);
     }
     if (!this.working) await this.#tidy();
     clearTimeout(this.timer);
     if (this.pending) this.timer = setTimeout(() => this.look(), SETTLED / 2).unref();
+  }
+  // The model of `rec` was deleted on the page. Is the file at its place now another one than that? The same name and content are not enough:
+  // it may be a copy that the owner kept. Any doubt counts as yes, and then the file is a model of its own, in view.
+  #other(f, rec) {
+    if (!this.taken(rec.id)) return false;
+    if (rec.gone || this.binned(rec.id) !== f.sign) return true;
+    // Some drives number files by their name and do not write down a renaming. There, a file just like this one that is missing since the last look may be this one.
+    return Object.entries(this.records).some(([p, r]) => p !== f.file && !r.gone && r.hash === rec.hash && alike(r.sign, f.sign) && !this.taken(r.id) && this.#left(p) && ![...this.found.values()].some((x) => sameFile(x.sign, r.sign) && x.file !== f.file));
   }
   // Nothing is at this place any more, and that is certain: not when its drive is away.
   #left(p) {
@@ -151,15 +164,15 @@ export class Drops {
   }
   // A file has stopped growing: read it, and then make it ready. Each of the two is done for one file at a time.
   #arrived(entry) {
-    const { file, tag } = entry, same = () => this.files.get(file) === entry;
+    const { file, sign } = entry, same = () => this.files.get(file) === entry;
     entry.busy = true; this.working++;
-    const still = async () => { const s = await stat(file).catch(() => null); return Boolean(s && `${s.size}:${s.mtimeMs}` === tag); };
+    const still = () => signOf(file) === sign;
     const read = this.reading.then(async () => {
       if (!same()) return null;
-      if (entry.ready?.tag === tag) return entry.ready.hash;
+      if (entry.ready?.sign === sign) return entry.ready.hash;
       if (!(await complete(file, entry.size)) && Date.now() - entry.since < PATIENCE) return null;
       const hash = await hashOf(file);
-      if (!same() || !(await still())) return null;
+      if (!same() || !still()) return null;
       if (!entry.ready) { this.#know(entry, hash); this.#save(); } // on the page at once; its shape follows
       return hash;
     });
@@ -168,9 +181,9 @@ export class Drops {
       const work = this.making.then(async () => {
         if (!hash || !same()) return;
         const result = this.results.get(hash) || await this.#make(file, hash);
-        if (!same() || !(await still())) return;
+        if (!same() || !still()) return;
         this.results.set(hash, result);
-        if (entry.ready?.tag !== tag) { this.#know(entry, hash); this.#save(); }
+        if (entry.ready?.sign !== sign) { this.#know(entry, hash); this.#save(); }
         entry.ready.made = result;
       });
       this.making = work.catch(() => {});
@@ -180,13 +193,13 @@ export class Drops {
   }
   // Which model this is. The same content from a place that is empty now is the same model.
   #know(entry, hash) {
-    const { file, tag, ino, title, stem } = entry, away = (r, other) => this.taken(r.id) && (r.gone || other); // deleted on the page, and then put here anew
+    const { file, tag, sign, title, stem } = entry;
     let rec = Object.hasOwn(this.records, file) ? this.records[file] : null;
-    if (rec && away(rec, rec.hash !== hash)) rec = null;
+    if (rec && ((rec.id === entry.not && this.taken(rec.id)) || this.#other(entry, rec))) rec = null; // deleted on the page, and then put here anew
     let moved = false;
     if (!rec || (rec.gone && rec.hash !== hash)) {
       const places = Object.keys(this.records).filter((p) => p !== file && this.records[p].hash === hash && !this.taken(this.records[p].id) && this.#left(p));
-      const from = places.find((p) => path.basename(p) === path.basename(file)) || places[0];
+      const from = places.find((p) => sameFile(this.records[p].sign, sign)) || places.find((p) => path.basename(p) === path.basename(file)) || places[0];
       if (from) { rec = this.records[from]; delete this.records[from]; moved = true; }
     }
     if (!rec) {
@@ -196,8 +209,9 @@ export class Drops {
       rec = { id };
     }
     const was = moved && (rec.title !== title || rec.stem !== stem) ? [...(rec.was || []).filter(([a, b]) => a !== title || b !== stem), [rec.title, rec.stem]].slice(-5) : rec.was;
-    this.records[file] = { id: rec.id, hash, tag, ino, title, stem, ...(was?.length && { was }) };
-    entry.ready = { id: rec.id, hash, tag, mtime: entry.mtime, made: this.results.get(hash) || null };
+    this.records[file] = { id: rec.id, hash, tag, sign, title, stem, ...(was?.length && { was }) };
+    entry.not = undefined;
+    entry.ready = { id: rec.id, hash, tag, sign, mtime: entry.mtime, made: this.results.get(hash) || null };
     if (moved) this.news = true;
   }
   #save() {
@@ -233,13 +247,13 @@ export class Drops {
     }
   }
   /** Files that are still arriving or being made ready. */
-  get pending() { return [...this.files.values()].some((f) => !(f.failed > Date.now() - AGAIN) && (f.busy || f.ready?.tag !== f.tag || !f.ready.made)); }
+  get pending() { return [...this.files.values()].some((f) => !(f.failed > Date.now() - AGAIN) && (f.busy || f.ready?.sign !== f.sign || !f.ready.made)); }
   /** Changes whenever the page would show something else. */
   get code() {
     return createHash("sha256").update(JSON.stringify([this.about(), this.list().map(({ file, id, hash, mtime, made }) => [file, id, hash, mtime, made?.made, made?.picture])])).digest("hex").slice(0, 16);
   }
   about() { const unreadable = [...this.files.values()].filter((f) => f.failed && !f.ready).length; return { folders: this.folders.map(({ dir, name, missing, unread }) => ({ path: dir, name, ...(missing && { missing }), ...(unread && { unread }) })), ...(unreadable && { unreadable }) }; }
-  /** The models: whole files only. `tag`: size and time of the file that this is about. */
+  /** The models: whole files only. `tag`: size and time of the file that this is about, `sign`: which file it is. */
   list() {
     return [...this.files.values()].filter((f) => f.ready).sort((a, b) => (a.file < b.file ? -1 : 1)).map(({ file, folder, rel, title, stem, label, ready }) => ({ file, folder, rel: nfc(rel).split(path.sep).join("/"), title, stem, label, ...ready }));
   }

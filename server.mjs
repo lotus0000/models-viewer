@@ -15,7 +15,7 @@ import { readLayout } from "./layouts.mjs";
 import { pack, wholeStl } from "./mesh.mjs";
 import { filamentsOf, sliceFacts } from "./slices.mjs";
 import { OWNER, places, readPrints as readLog, readTasks, RESULTS, STATUSES, writeMarks, writePrints, writeTask } from "./tasks.mjs";
-import { changeBin, copyOf, Damaged, daysOf, describe, dueAt, erase, Finder, hashOf, holds, inspect, nameOf, readBin, real, seal, Stay, stays } from "./trash.mjs";
+import { changeBin, copyOf, Damaged, daysOf, describe, dueAt, erase, Finder, hashOf, holds, inspect, nameOf, readBin, real, seal, signOf, Stay, stays } from "./trash.mjs";
 import { makeTuned, readTune, readValues, Refused } from "./tune.mjs";
 import { unzip } from "./zip.mjs";
 
@@ -340,15 +340,16 @@ function loadBin() {
 loadBin();
 const drops = DROPS.length ? new Drops({ folders: DROPS, file: RECORDS.drops, cache: path.join(VERSIONS, "drops"), meshes: MESHES, skip, others: ROOTS.flatMap((r) => [r.dir, real(r.dir)]),
   taken: (id) => [...Object.entries(bin.entries), ...bin.gone.map((e) => ["", e])].some(([key, e]) => key === id || e?.ids?.includes?.(id)),
+  binned: (id) => Object.entries(bin.entries).find(([key, e]) => key === id || e.ids?.includes?.(id))?.[1].sign,
   // Tasks know a model by its folder and name, so they are told when those change. Marks and print records know it by its id.
   moved(files) {
     for (const { id, from, to, ...change } of followers(readTasks(RECORDS).values(), files)) writeTask(RECORDS, { id, by: "models-viewer", type: "note", text: `檔案改了名字或位置：${from.join("、")} → ${to.join("、")}`, ...change });
   } }) : null;
 let dropCode = ""; // what the list now on the page was made from
-function dropHit({ file, folder, rel, id, hash, tag, mtime, made, title, stem, label }) {
+function dropHit({ file, folder, rel, id, hash, tag, sign, mtime, made, title, stem, label }) {
   const base = path.join(VERSIONS, "drops", hash), type = /\.3mf$/i.test(file) ? "3MF" : "STL";
   const { picture = undefined, why, misses, box, colors = [], plates: sheets, slice } = made || { picture: "none" };
-  return { file, tag, drop: true, top: { dir: folder.dir, depth: 1 }, place: [folder.dir, `drop:${id}`], files: { ...(picture === "glb" && { glb: base + ".glb.br" }), ...(picture === "png" && { png: base + ".png" }) },
+  return { file, tag, sign, drop: true, top: { dir: folder.dir, depth: 1 }, place: [folder.dir, `drop:${id}`], files: { ...(picture === "glb" && { glb: base + ".glb.br" }), ...(picture === "png" && { png: base + ".png" }) },
     info: { id, stem, title, label, kind: "main", order: 999, key: `drop/${id}`, source: "自己放的檔案", file: rel, mtime, hash, type, slices: picture && slice ? [slice] : [], ...(picture && { picture, colors }), ...(!made && { busy: true }), why, misses, box, sheets } };
 }
 const entryOf = (hit) => Object.keys(bin.entries).find((id) => holds(bin.entries[id], hit)) || null;
@@ -515,13 +516,17 @@ async function remove({ id, code }) {
   if (layout) entry = { at, kind: "assembly", ids: [], info: { title: layout.title, label: "組裝圖" } };
   else if (!hit) { if (Object.hasOwn(bin.entries, id)) return {}; throw new Missing("找不到這個模型，請重新整理"); } // pressed twice
   else {
+    // The owner may have renamed files in the drop folder since the page was made: the one that is deleted must be the one that was shown.
+    const other = async () => { if (!hit.drop || signOf(hit.file) === hit.sign) return false; await drops.quiet(4000); await scan(true); return true; };
+    if (await other()) return "清單剛剛有變，請再看一次";
     const { title, label, series, stem, source, file, kind } = hit.info, { hits, plan, look } = DAYS ? await planFor(hit) : { hits: filesOf(hit), plan: null };
     if (DAYS && (plan?.code || "") !== (code ?? "")) return "清單剛剛有變，請再看一次";
     entry = { at, kind: hit.work ? "library" : !hit.file ? "print" : hit.copy ? "copy" : "model", ids: hits.map((h) => h.info.id), info: { title, label, series, stem, source, file, kind },
-      ...(hit.file && !hit.copy && { places: [...new Map(hits.map((h) => [h.place.join("\n"), h.place])).values()], copies: hit.info.copies }), ...(!hit.file && { sha: hit.sha, work: hit.work }) };
+      ...(hit.file && !hit.copy && { places: [...new Map(hits.map((h) => [h.place.join("\n"), h.place])).values()], copies: hit.info.copies }), ...(!hit.file && { sha: hit.sha, work: hit.work }), ...(hit.drop && { sign: hit.sign }) };
     const name = nameOf(hit);
     if (!hit.file && name && allPictures.filter((p) => !p.entry && nameOf(p) === name).length === 1) entry.name = name; // two with one name are told apart by their content only
     if (plan) Object.assign(entry, { days: DAYS, plan: await seal(plan, [...look.world.roots, ...look.world.stores, ...look.world.folders]) });
+    if (await other()) return "清單剛剛有變，請再看一次";
   }
   changeBin(BIN, (now) => { if (!Object.hasOwn(now.entries, id)) now.entries[id] = entry; });
   await scan(true);
