@@ -9,6 +9,7 @@
 - `tasks.mjs`: reads and writes the tasks, marks and print records, for the page, `model-tasks` and `mcp.mjs`.
 - `shot.mjs`, `shot-page.mjs`: the pictures for AI agents, taken by the page in a hidden Chrome.
 - `server.mjs`: the Node server, local only. It scans the folders listed in `config.json`.
+- `drops.mjs`, `convert.mjs`, `slices.mjs`: the folders for your own files. `convert.mjs` is a program of its own that makes a 3MF ready for the page; `slices.mjs` reads print facts.
 - `public/`: the page. Rotation, sizes, colours, collapsible folders, task panel, print info and downloads.
 - `examples/`: the example project that `--demo` opens, with its own settings.
 - `docs/record.mjs`: makes the pictures in the README again.
@@ -60,9 +61,31 @@ npm start                            # port 8795 by default; change it with MODE
 
 `skip` in `config.json` is a list of folder names that are left out wherever they are, such as `["examples"]`. Restart after changing it.
 
-`config.json` holds your local paths and domain. It is in `.gitignore`; do not commit it. The same goes for `tasks.jsonl`, `deleted.json`, `versions/`, `printlog/` and `marks/`.
+`dropFolders` names folders for files you put there by hand, see [below](#a-folder-for-your-own-files).
+
+`config.json` holds your local paths and domain. It is in `.gitignore`; do not commit it. The same goes for `tasks.jsonl`, `deleted.json`, `drops.json`, `versions/`, `printlog/` and `marks/`.
 
 Started this way, the page opens in Traditional Chinese. The settings button beside the search box changes it to English.
+
+## A folder for your own files
+
+Name one or more folders in `config.json`, and every `.stl` and `.3mf` you put there appears on the page by itself. There is none by default.
+
+```json
+"dropFolders": ["/path/to/My models"]
+```
+
+- Use full paths. `{ "dir": "/path/to/folder", "name": "Downloads" }` gives the group another name than the folder's. Restart after changing the setting. A folder that does not exist yet shows up as soon as you make it.
+- An open page looks every 3 seconds, and 「更新」 (refresh) looks at once. A file appears when it has stopped changing for 1.5 seconds. Hidden files, `~$…` and unfinished downloads are left out. So are the folders in `skip`.
+- Each sub-folder is a group of its own (`My models／toys`). The label is the whole file name, and the download is the file itself, unchanged. The page says where the folder is, under the list, with a button that copies the path. Anyone who can open the page can read that path.
+- A 3MF is drawn in 3D, in its filament colours, with every plate as it is placed in the file. If it was sliced, the page shows time, grams and filaments.
+- The page shows the picture in the file instead, and says why, if the model has painted colours, a colour change by height, textures or gradients, negative parts, or modifiers with a filament of their own. Without a picture in the file it is drawn without those, and the page says that too. Filament colours are read from Bambu Studio and OrcaSlicer files; other 3MF files use the colours of the 3MF standard.
+- Limits: 500 MB for a file, 800 MB unpacked, 3 million triangles, 64 colours, and 2 minutes to make it ready. A file over a limit, or a broken one, stays in the list with the reason and can be downloaded.
+- When you rename or move a file inside these folders, its tasks, marks and print records go with it, as long as the content is the same and the old place is empty. The task gets a note about it. A task about several models follows only if they all went to the same folder. If you change the content and the name between two looks, it is a new model.
+- Two files with the same content are two models.
+- The recycle bin works as for other models. With `trashDays` on, only the file itself goes, and a sub-folder when nothing is left in it. The folder itself and files of other kinds always stay. A file you put back in an emptied place is a new model.
+- No earlier versions of a 3MF are kept. `model-tasks shot` and the MCP tools find these models by file name; a 3MF that has only a picture gives that picture, without sizes.
+- Which file is which is in `drops.json`, beside `tasks.jsonl`. The converted models are in `versions/drops/`; you may delete that folder, and it is made again.
 
 ## Writes and downloads
 
@@ -145,7 +168,7 @@ Install the development packages first with `npm install`. The tests use OpenSCA
 
 ## Updating the program
 
-Restart after changing `server.mjs`, `mesh.mjs`, `layouts.mjs`, `tune.mjs`, `tasks.mjs`, `trash.mjs` or `zip.mjs`. Changes to `public/` or `layouts/` need no restart. `start` in `package.json` has flags that save memory; use the same ones when running it as a background service such as launchd.
+Restart after changing `server.mjs`, `mesh.mjs`, `layouts.mjs`, `tune.mjs`, `tasks.mjs`, `trash.mjs`, `drops.mjs`, `slices.mjs` or `zip.mjs`. After a change to what `convert.mjs` makes, also raise its `MADE`, so that it is made again. Changes to `public/` or `layouts/` need no restart. `start` in `package.json` has flags that save memory; use the same ones when running it as a background service such as launchd.
 
 ## Lumina layered colours
 
@@ -169,7 +192,7 @@ Restart after changing `server.mjs`, `mesh.mjs`, `layouts.mjs`, `tune.mjs`, `tas
 ## Print records and refreshing
 
 - Records are in `printlog/log.json`, with photos in the same folder (not in git). Photos are shrunk and stripped of their location before upload. AI agents read the records with `model-tasks prints`, and `model-tasks list` also shows models whose latest print was not usable. `MODELS_PRINTLOG` changes the location, for tests.
-- The page does not refresh itself. Press 「更新」 (refresh) beside the search box to fetch the models, tasks and current model again. 「新」 (new) and 「有新版」 (new version) mark versions this browser has not opened yet.
+- The page does not refresh itself, except for [the folders for your own files](#a-folder-for-your-own-files). Press 「更新」 (refresh) beside the search box to fetch the models, tasks and current model again. 「新」 (new) and 「有新版」 (new version) mark versions this browser has not opened yet.
 
 ## Measuring, twisting, sections and version comparison
 

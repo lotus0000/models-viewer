@@ -1,5 +1,6 @@
 // A private copy of the site on its own port, with made-up models in a temporary folder.
 import { execFileSync } from "node:child_process";
+import { crc32, deflateRawSync, deflateSync } from "node:zlib";
 import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -58,14 +59,14 @@ if (part == "lid") lid_print();
 else if (part == "base") base();
 else { base(); translate([0, 0, ${height} + (part == "exploded" ? 20 : 0)]) lid(); ${more} }
 `;
-// A .3mf (a zip with nothing compressed). `claim` changes the sizes it says it has.
-export function zip(files, claim = {}) {
+// A .3mf (a zip with nothing compressed, unless `pack`). `claim` changes the sizes it says it has.
+export function zip(files, claim = {}, pack = false) {
   const bodies = [], list = [];
   let at = 0;
   for (const [name, text] of Object.entries(files)) {
-    const body = Buffer.from(text), head = Buffer.alloc(30), entry = Buffer.alloc(46);
+    const body = pack ? deflateRawSync(Buffer.from(text)) : Buffer.from(text), head = Buffer.alloc(30), entry = Buffer.alloc(46);
     head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(name.length, 26);
-    entry.writeUInt32LE(0x02014b50, 0); entry.writeUInt32LE(claim.part ?? body.length, 20); entry.writeUInt16LE(name.length, 28); entry.writeUInt32LE(claim.at ?? at, 42);
+    entry.writeUInt32LE(0x02014b50, 0); entry.writeUInt16LE(pack ? 8 : 0, 10); entry.writeUInt32LE(Buffer.byteLength(text), 24); entry.writeUInt32LE(claim.part ?? body.length, 20); entry.writeUInt16LE(name.length, 28); entry.writeUInt32LE(claim.at ?? at, 42);
     bodies.push(head, Buffer.from(name), body); list.push(entry, Buffer.from(name));
     at += 30 + name.length + body.length;
   }
@@ -78,3 +79,42 @@ export const sliced = (claim, plates = ['<metadata key="prediction" value="3600"
   "Metadata/slice_info.config": `<config>${plates.map((p) => `<plate>${p}</plate>`).join("")}</config>`,
   "Metadata/project_settings.config": JSON.stringify({ wall_loops: "3", bottom_shell_layers: "4", layer_height: "0.2", enable_support: "0", filament_type: ["PLA"], curr_bed_type: "Textured PEI Plate", printer_model: "Printer" }),
 }, claim);
+// A picture of one colour.
+export function png(w = 64, h = 48, rgb = [200, 60, 60]) {
+  const part = (name, data) => { const b = Buffer.alloc(12 + data.length); b.writeUInt32BE(data.length, 0); b.write(name, 4, "latin1"); data.copy(b, 8); b.writeUInt32BE(crc32(b.subarray(4, 8 + data.length)), 8 + data.length); return b; };
+  const head = Buffer.alloc(13); head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 2;
+  const row = Buffer.concat([Buffer.from([0]), Buffer.concat(Array(w).fill(Buffer.from(rgb)))]);
+  return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), part("IHDR", head), part("IDAT", deflateSync(Buffer.concat(Array(h).fill(row)))), part("IEND", Buffer.alloc(0))]);
+}
+// The <mesh> of a box, like `box`. `triangle(i)`: more attributes for a triangle.
+export function boxMesh(w, d, h, triangle = () => "") {
+  const c = [[0, 0, 0], [w, 0, 0], [w, d, 0], [0, d, 0], [0, 0, h], [w, 0, h], [w, d, h], [0, d, h]];
+  const f = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [2, 3, 7], [2, 7, 6], [0, 4, 7], [0, 7, 3], [1, 2, 6], [1, 6, 5]];
+  return `<mesh><vertices>${c.map(([x, y, z]) => `<vertex x="${x}" y="${y}" z="${z}"/>`).join("\n")}</vertices><triangles>${f.map(([a, b, e], i) => `<triangle v1="${a}" v2="${b}" v3="${e}"${triangle(i)}/>`).join("\n")}</triangles></mesh>`;
+}
+const MODEL = (body, more = "") => `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" requiredextensions="p"${more}>\n <metadata name="Application">BambuStudio-02.09.02.65</metadata>\n${body}\n</model>`;
+export const RELS = '<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>';
+export const COLOURS = ["#FF0000", "#00AE42", "#0000FF"];
+// A file the way Bambu Studio saves it, on two plates. First: a body (10 x 20 x 5, filament 1) with a button on it (4 x 4 x 2, filament 3) that
+// stands 5 mm in and 5 mm up, turned a quarter and put at (100, 50, 0). Second: a box of 6 mm on the other plate, in filament 2.
+export function bambu({ paint = "", kind, sliced = false, picture = true, files = {} } = {}) {
+  const part = (id, name, mesh, type = "model") => `<object id="${id}" p:UUID="0001000${id}-81cb-4c03-9d28-80fed5dfa1dc" type="${type}">${mesh}</object>`;
+  const extra = kind ? [part(3, "extra", boxMesh(3, 3, 30), "other")] : [], at = (id, x, y, z) => `<component p:path="/3D/Objects/object_1.model" objectid="${id}" p:UUID="x" transform="1 0 0 0 1 0 0 0 1 ${x} ${y} ${z}"/>`;
+  const setting = (key, value) => `<metadata key="${key}" value="${value}"/>`, plate = (n, id) => `<plate>${setting("plater_id", n)}${setting("thumbnail_file", `Metadata/plate_${n}.png`)}<model_instance>${setting("object_id", id)}</model_instance></plate>`;
+  return zip({
+    "[Content_Types].xml": "<Types/>", "_rels/.rels": RELS,
+    "3D/3dmodel.model": MODEL(`<resources><object id="8" p:UUID="a" type="model"><components>${at(1, 0, 0, 0)}${at(2, 5, 5, 5)}${kind ? at(3, 0, 0, 0) : ""}</components></object>
+      <object id="9" p:UUID="b" type="model"><components><component p:path="/3D/Objects/object_2.model" objectid="4" transform="1 0 0 0 1 0 0 0 1 0 0 0"/></components></object></resources>
+      <build p:UUID="c"><item objectid="8" p:UUID="d" transform="0 1 0 -1 0 0 0 0 1 100 50 0" printable="1"/><item objectid="9" transform="1 0 0 0 1 0 0 0 1 300 50 0" printable="0"/></build>`),
+    "3D/Objects/object_1.model": MODEL(`<resources>${part(1, "body", boxMesh(10, 20, 5, (i) => (paint && i === 2 ? ` paint_color="${paint}"` : ' paint_supports="4"')))}${part(2, "button", boxMesh(4, 4, 2))}${extra.join("")}</resources><build/>`),
+    "3D/Objects/object_2.model": MODEL(`<resources>${part(4, "cube", boxMesh(6, 6, 6))}</resources><build/>`),
+    "Metadata/model_settings.config": `<?xml version="1.0" encoding="UTF-8"?>\n<config><object id="8">${setting("name", "a &amp; b")}${setting("extruder", 1)}<metadata face_count="24"/>
+      <part id="1" subtype="normal_part">${setting("name", "body")}<mesh_stat face_count="12"/></part><part id="2" subtype="normal_part">${setting("name", "button")}${setting("extruder", 3)}</part>${kind ? `<part id="3" subtype="${kind}">${setting("extruder", 2)}</part>` : ""}</object>
+      <object id="9">${setting("extruder", 2)}<part id="4" subtype="normal_part">${setting("name", "cube")}</part></object>${plate(1, 8)}${plate(2, 9)}</config>`,
+    "Metadata/project_settings.config": JSON.stringify({ filament_colour: COLOURS, filament_type: ["PLA", "PLA", "PETG"], layer_height: "0.2", wall_loops: "2", bottom_shell_layers: "3", enable_support: "0", curr_bed_type: "Textured PEI Plate", printer_model: "Printer" }),
+    "Metadata/slice_info.config": `<?xml version="1.0"?><config><header><header_item key="X-BBL-Client-Type" value="slicer"/></header>${sliced ? `<plate>${setting("index", 1)}${setting("prediction", 5400)}${setting("weight", "12.5")}<object identify_id="1"/><filament id="1" type="PLA" color="#FF0000" used_m="3" used_g="10"/><filament id="3" type="PETG" color="#0000FF" used_m="1" used_g="2.5"/></plate>` : ""}</config>`,
+    ...(picture && { "Metadata/plate_1.png": png(), "Metadata/plate_2.png": png(32, 32) }), ...files,
+  }, {}, true);
+}
+// A 3MF from any other program: one part with everything in it.
+export const plain3mf = (resources, build, unit = "millimeter", more = {}) => zip({ "_rels/.rels": RELS, "3D/3dmodel.model": `<?xml version="1.0"?><model unit="${unit}" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02"><resources>${resources}</resources><build>${build}</build></model>`, ...more }, {}, true);

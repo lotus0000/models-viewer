@@ -12,7 +12,7 @@ export class Refused extends Error {}
 /** Where everything is: beside the program's own records unless the environment says otherwise. */
 export function places(env = process.env, home = path.join(homedir(), ".config", "models-viewer")) {
   const tasks = env.MODEL_TASKS_FILE || path.join(home, "tasks.jsonl");
-  return { tasks, deleted: path.join(path.dirname(tasks), "deleted.json"), printlog: env.MODELS_PRINTLOG || path.join(home, "printlog"), marks: env.MODELS_MARKS || path.join(home, "marks") };
+  return { tasks, deleted: path.join(path.dirname(tasks), "deleted.json"), drops: path.join(path.dirname(tasks), "drops.json"), printlog: env.MODELS_PRINTLOG || path.join(home, "printlog"), marks: env.MODELS_MARKS || path.join(home, "marks") };
 }
 const read = (file) => { try { return readFileSync(file, "utf8"); } catch (e) { if (e.code === "ENOENT") return null; throw e; } };
 const parse = (line) => { try { return JSON.parse(line); } catch { return null; } };
@@ -132,6 +132,11 @@ export function writeMarks(at, id, { photos, ...doc }, then) {
 }
 /** log.json: what came out of the printer, by model. plates.json: which plates of a figure are printed. */
 export const readPrints = (at, name = "log.json") => JSON.parse(read(path.join(at.printlog, name)) || "{}");
+/** What a print record is called. Those of files in the drop folders are kept by the model's id, which stays when the file gets another name. */
+export function printName(at, key) {
+  const id = key.match(/^drop\/([0-9a-f]{16})$/)?.[1], file = id && Object.values(parse(read(at.drops) || "{}") || {}).find((r) => r?.id === id);
+  return file ? `${file.title}/${file.stem}` : key;
+}
 export function writePrints(at, name, data) {
   mkdirSync(at.printlog, { recursive: true });
   whole(path.join(at.printlog, name), JSON.stringify(data, null, 1));

@@ -8,6 +8,7 @@ translate(document.body);
 const main = $("main"), info = $("#info"), list = $("#list"), q = $("#q");
 let models = [], current = null, shown = null, radius = 100, token = 0, openModel = null, picked = null;
 let binned = [], gone = [], binProblem = "", trashDays = 0; // the recycle bin, and what was deleted for good
+let drop = null; // the folders in which the owner puts files, when the server has any
 let absent = {}; // what is not installed, in words, when started with one command
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -188,7 +189,7 @@ function printInfo(m) {
 // Every button of a model in one block; the file you print from comes first.
 function actions(m) {
   const many = m.slices.length > 1;
-  const links = m.picture
+  const links = m.type && m.picture ? [[`/api/model/${m.id}?download`, m.type === "3MF" ? t("下載 3MF") : t("下載 STL")]] : m.picture
     ? [m.print && [`/api/picture/${m.id}.print`, t("下載列印檔")], m.slices[0] && [`/api/picture/${m.id}.gcode`, t("下載切片檔")]].filter(Boolean)
     : [...m.slices.map((x) => [`/api/slice/${x.id}`, (x.stale ? t("下載舊切片檔") : t("下載切片檔")) + (x.copies > 1 || many ? t("（{n} 件）", { n: x.copies }) : ""), x.stale]), [`/api/model/${m.id}?download`, t("下載 STL")]];
   return el("div", { className: "acts" }, ...links.map(([href, textContent, stale], i) => el("a", { href, textContent, download: "", className: i || stale ? "" : "main" })), ...printsButton(m));
@@ -275,6 +276,7 @@ async function loadPicture(m) {
 // One group for a single model or a whole assembly.
 const ALONE = [{ at: [0, 0, 0], rot: [1, 0, 0, 0, 1, 0, 0, 0, 1], apart: [0, 0, 0] }];
 async function build(m) {
+  if (m.picture === "none") throw new Error(said(m.why)); // no thumbnail either
   if (m.picture) {
     const group = new THREE.Group(), pieces = await loadPicture(m);
     group.userData.rig = pieces.rig;
@@ -730,11 +732,11 @@ function versionInfo(m) {
 
 let openSize = null;
 function showInfo(m) {
-  const s = openSize, wide = innerWidth >= 1100;
+  const s = openSize || { x: 0, y: 0, z: 0 }, wide = innerWidth >= 1100;
   const gap = (textContent) => el("s", { textContent });
   const side = (name, mm) => el("span", {}, name + " ", el("b", { textContent: len(mm, 2) }));
   const skip = (textContent) => el("i", { hidden: true, textContent }); // read as text, not shown
-  const dims = el("div", { className: "dims", hidden: m.picture === "png" }, side(t("長"), s.x), skip(" × "), side(t("寬"), s.y), skip(" × "), side(t("高"), s.z), skip(` ${unit}`));
+  const dims = el("div", { className: "dims", hidden: m.picture === "png" || m.picture === "none" }, side(t("長"), s.x), skip(" × "), side(t("寬"), s.y), skip(" × "), side(t("高"), s.z), skip(` ${unit}`));
   for (const b of dims.querySelectorAll("b")) b.dataset.unit = unit;
   const box = el("details", { open: (store.get("infoOpen") ?? (wide ? "1" : "0")) === "1" },
     el("summary", {}, el("strong", {}, el("small", { textContent: [said(m.title), m.series].filter(Boolean).join("｜") }), gap("｜"), said(m.label), ...(m.kind === "main" ? [] : [gap("｜"), el("span", { textContent: KINDS[m.kind] })]), el("i"))),
@@ -777,12 +779,22 @@ async function open(m) {
   info.classList.toggle("busy", Boolean(title));
   apartBtn.hidden = poseBtn.hidden = twistBtn.hidden = true;
   // A picture alone has no real size, so there is nothing to measure or cut.
-  const flat = m.picture === "png";
+  const none = m.picture === "none", flat = none || m.picture === "png";
   $("#measure").hidden = $("#section").hidden = flat;
+  $("#mark").hidden = none;
   main.classList.toggle("fixed", Boolean(m.picture)); // pictures and figures have their own colours
   if (flat) { setMeasuring(false); cut.on = false; }
   apartBtn.setAttribute("aria-pressed", false);
   namePose("");
+  if (none) { // a file that cannot be drawn, or not yet: what is known about it
+    openSize = null;
+    stopSeeing();
+    put(null);
+    paint();
+    showInfo(m);
+    if (!m.busy) markSeen(m);
+    return;
+  }
   try {
     const group = await build(m); // the previous model stays on screen until this one is ready
     if (mine !== token) return dispose(group);
@@ -806,12 +818,21 @@ async function open(m) {
     info.replaceChildren(el("div", { className: "body" }, el("span", { textContent: t("打不開 {name}：{why}", { name: said(m.label), why: e.message }) }), removeButton(m)));
   }
 }
+// What is shown of a file that somebody put in the drop folder, and what is not, in plain words.
+function limits(m) {
+  const line = (textContent, className = "") => el("small", { textContent, className }), why = said(m.why);
+  return [...(m.busy ? [line(t("正在準備 3D 畫面，好了會自己出現"))] : m.picture === "png" ? [line(t("{why}，所以這裡顯示檔案裡的圖片，不是 3D", { why }), "warn")]
+    : m.picture === "none" ? [line(m.type === "3MF" ? t("{why}，檔案裡也沒有圖片可以顯示", { why }) : t("{why}，畫不出來", { why }), "warn")] : []),
+    ...(m.misses || []).map((x) => line(t("{what}，這裡的 3D 沒有畫出來", { what: said(x) }), "warn")),
+    ...(m.sheets > 1 ? [line(m.picture === "png" ? t("檔案裡有 {n} 盤，圖片是第一盤", { n: m.sheets }) : t("檔案裡有 {n} 盤", { n: m.sheets }))] : [])];
+}
 function pictureInfo(m) {
   const colors = el("div", { className: "inks" }, ...m.colors.map((c) => { const i = el("i", { title: c }); i.style.background = c; return i; }));
   const facts = [!m.figure && m.colors.length && t("{n} 種耗材", { n: m.colors.length }), m.layer && t("層高 {n} mm", { n: [m.layer].flat().join("／") }), m.swaps && t("換色 {n} 次", { n: m.swaps })].filter(Boolean);
   const [s] = m.slices, line = (textContent) => el("small", { textContent });
-  const lines = [...(s ? [line(`${t("列印約 {time}", { time: time(s) })} · ${s.grams.toFixed(0)} g ${s.filament} · ${s.printer} · ${s.plate}`)] : []), ...(facts.length ? [line(facts.join(" · "))] : []),
-    ...(m.picture === "png" ? [line(t("這件作品沒有 3D 預覽，只顯示圖片"))] : [])];
+  const print = !s ? [] : m.type ? [s.seconds && t("列印約 {time}", { time: time(s) }), s.grams && `${s.grams.toFixed(s.grams < 10 ? 1 : 0)} g ${s.filament || ""}`.trim(), s.printer, s.plate] // a file from anywhere may leave something out
+    : [t("列印約 {time}", { time: time(s) }), `${s.grams.toFixed(0)} g ${s.filament}`, s.printer, s.plate];
+  const lines = [...(s ? [line(print.filter(Boolean).join(" · "))] : []), ...(facts.length ? [line(facts.join(" · "))] : []), ...(m.type ? limits(m) : m.picture === "png" ? [line(t("這件作品沒有 3D 預覽，只顯示圖片"))] : [])];
   return [...(m.colors.length ? [colors] : []), ...(lines.length ? [el("div", { className: "facts" }, ...lines)] : []),
     ...(m.note ? [line(m.note)] : []), ...(apartBtn.hidden ? [] : [line(t("按「拆開」看零件怎麼接，點零件看名稱和在第幾盤"))]), ...(twistBtn.hidden ? [] : [line(t("按「扭動」再拖零件，關節會跟著轉；按「姿勢」換成擺好的姿勢"))]), actions(m), ...platesInfo(m),
     ...(m.steps?.length ? [el("details", { className: "steps", open: true, ontoggle: (e) => e.stopPropagation() }, el("summary", { textContent: t("列印步驟") }), el("ol", {}, ...m.steps.map((step) => el("li", { textContent: step }))))] : [])];
@@ -1530,12 +1551,12 @@ const notice = $("#notice");
 new ResizeObserver(() => document.body.style.setProperty("--bar", `${$("#bar").offsetHeight}px`)).observe($("#bar"));
 function say(text, label, act) { notice.replaceChildren(text, ...(label ? [el("button", { textContent: label, onclick: act })] : [])); notice.hidden = false; }
 let lastModels = "";
-async function loadModels() {
-  const r = await fetch("/api/models");
+async function loadModels(now = "") {
+  const r = await fetch("/api/models" + now);
   if (!r.ok) throw new Error(r.status);
   const text = await r.text();
   if (text === lastModels) return false;
-  const { models: found, layouts, english, absent: without = {}, deleted = [], gone: ended = [], binProblem: problem = "", trashDays: days = 0 } = JSON.parse(text);
+  const { models: found, layouts, english, drop: folders = null, absent: without = {}, deleted = [], gone: ended = [], binProblem: problem = "", trashDays: days = 0 } = JSON.parse(text);
   learn(english);
   const before = JSON.stringify([absent, binned, gone]);
   // An assembly is a list of places for models we already have.
@@ -1550,21 +1571,23 @@ async function loadModels() {
   }).filter((a) => a.parts.length);
   models = [...assemblies, ...found];
   lastModels = text;
-  [absent, binned, gone, binProblem, trashDays] = [without, deleted, ended, problem, days];
+  [absent, binned, gone, binProblem, trashDays, drop] = [without, deleted, ended, problem, days, folders];
   if (JSON.stringify([absent, binned, gone]) !== before) renderTasks();
   showBin();
+  showDrop();
   return true;
 }
 // Pick up changes without a reload. This alone never swaps the model on screen; it only says there is a newer one.
 let refreshing = null;
-function refresh() {
+function refresh(query) {
   return (refreshing ||= (async () => {
-    if (!(await loadModels())) return;
+    if (!(await loadModels(query))) return;
     const top = list.scrollTop;
     render();
     list.scrollTop = top;
     const now = models.find((m) => m.id === current), was = openModel;
-    if (!now) { if (was) say(whereIs(was.id) || t("這個模型的檔案已移除或搬走")); }
+    if (now && was?.busy && !now.busy) open(now); // its 3D view is ready
+    else if (!now) { if (was) say(whereIs(was.id) || t("這個模型的檔案已移除或搬走")); }
     else if (was && now.v !== was.v) say(t("這個模型有新版"), t("載入"), () => open(models.find((x) => x.id === now.id) || now));
     else if (was && shown && !now.parts && JSON.stringify(now) !== JSON.stringify(was)) {
       openModel = now;
@@ -1580,7 +1603,7 @@ refreshBtn.onclick = async () => {
   refreshBtn.textContent = t("更新中…");
   let done = t("已更新");
   try {
-    await Promise.all([refresh(), loadTasks(!typing())]);
+    await Promise.all([refresh(drop ? "?now" : ""), loadTasks(!typing())]);
     // Pressing the button asks for the latest, so the model on screen may change too.
     const now = models.find((m) => m.id === current);
     if (now && now.v !== openModel?.v) open(now);
@@ -1589,6 +1612,39 @@ refreshBtn.onclick = async () => {
   refreshBtn.title = done === t("已更新") ? t("快速鍵 {key}", { key: "R" }) : t("連線失敗，登入可能已過期，請重新載入頁面");
   setTimeout(() => { refreshBtn.disabled = false; refreshBtn.textContent = t("更新"); }, 1500);
 };
+
+// The folders in which the owner puts files: where they are, and a look every few seconds for something new, as long as somebody sees the page.
+const dropBox = $("#drop");
+function showDrop() {
+  dropBox.hidden = !drop;
+  if (!drop) return;
+  const rows = drop.folders.map(({ path, missing, unread }) => {
+    const where = el("code", { textContent: path, title: path }), copy = el("button", { type: "button", textContent: t("複製") });
+    copy.setAttribute("aria-label", t("複製資料夾位置"));
+    copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(path); copy.textContent = t("已複製"); } catch { getSelection().selectAllChildren(where); copy.textContent = t("已選取"); } // not allowed here: ready for the owner to copy
+      setTimeout(() => { copy.textContent = t("複製"); }, 1500);
+    };
+    return el("div", {}, where, copy, ...(missing ? [el("small", { className: "warn", textContent: t("找不到這個資料夾") })] : unread ? [el("small", { className: "warn", textContent: t("讀不到這個資料夾") })] : []));
+  });
+  dropBox.replaceChildren(el("small", { textContent: t("把 STL 或 3MF 放進這個資料夾，就會出現在上面：") }), ...rows, ...(drop.unreadable ? [el("small", { className: "warn", textContent: t("有 {n} 個檔案讀不到", { n: drop.unreadable }) })] : []));
+}
+async function watchDrop(wait = 3000) {
+  await new Promise((r) => setTimeout(r, wait));
+  let next = 3000;
+  if (!document.hidden) try {
+    const r = await fetch("/api/drops");
+    if (!r.ok) throw new Error(r.status);
+    const { code, busy } = await r.json();
+    if (code !== drop?.code) {
+      await refreshing?.catch(() => {});
+      await Promise.all([refresh("?now=seen"), loadTasks()]);
+      if (!openModel && models.length) await open(models.find((m) => !m.parts) || models[0]); // the first one in an empty list
+    }
+    if (busy) next = 1000;
+  } catch { next = 30000; } // offline, or the login is over
+  watchDrop(next);
+}
 
 const unsaved = () => [...drafts.values()].some((x) => x.trim()) || [...markDrafts.values()].some((d) => d.marks.length || d.text.trim());
 $("#settingsbtn").onclick = () => openSettings(unsaved);
@@ -1631,6 +1687,7 @@ if (new URLSearchParams(location.search).has("shot")) {
   if (wanted && wanted !== first?.id && whereIs(wanted)) say(whereIs(wanted), ...(binned.length ? [t("看回收區"), () => binBtn.click()] : []));
   ready = true;
   drawThumbs();
+  if (drop) watchDrop();
 } catch (e) {
   list.textContent = t("無法載入清單，請重新整理（登入可能已過期）");
 }

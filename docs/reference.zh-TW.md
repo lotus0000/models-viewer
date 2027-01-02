@@ -9,6 +9,7 @@
 - `tasks.mjs`：讀寫任務、標記和列印紀錄，網頁、`model-tasks` 和 `mcp.mjs` 共用。
 - `shot.mjs`、`shot-page.mjs`：給 AI 看的圖，由網頁在隱藏的 Chrome 裡拍。
 - `server.mjs`：只聽本機的 Node 伺服器，掃描 `config.json` 裡的資料夾。
+- `drops.mjs`、`convert.mjs`、`slices.mjs`：放自己檔案的資料夾。`convert.mjs` 是獨立執行的程式，把 3MF 轉成頁面能顯示的樣子；`slices.mjs` 讀列印資訊。
 - `public/`：網頁。旋轉、尺寸、顏色、可收合資料夾、任務面板、列印資訊與下載。
 - `examples/`：`--demo` 打開的範例專案，有自己的設定。
 - `docs/record.mjs`：重新產生 README 的圖片。
@@ -60,9 +61,31 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 
 `config.json` 的 `skip` 是一份資料夾名稱清單，例如 `["examples"]`，不管在哪一層都會略過。改完要重新啟動。
 
-`config.json` 有你的本機路徑和網域，已列在 `.gitignore`，不要提交。`tasks.jsonl`、`deleted.json`、`versions/`、`printlog/`、`marks/` 也一樣。
+`dropFolders` 可以指定放自己檔案的資料夾，見[下面](#放自己檔案的資料夾)。
+
+`config.json` 有你的本機路徑和網域，已列在 `.gitignore`，不要提交。`tasks.jsonl`、`deleted.json`、`drops.json`、`versions/`、`printlog/`、`marks/` 也一樣。
 
 這樣啟動時，頁面一開始是繁體中文，可以用搜尋旁的設定按鈕改成英文。
+
+## 放自己檔案的資料夾
+
+在 `config.json` 寫上一個或多個資料夾，放進去的 `.stl` 和 `.3mf` 就會自己出現在頁面上。預設沒有。
+
+```json
+"dropFolders": ["/path/to/我的模型"]
+```
+
+- 要寫完整路徑。寫成 `{ "dir": "/path/to/folder", "name": "下載" }` 可以讓群組用別的名稱。改完設定要重新啟動。資料夾還不存在也可以，建立後就會出現。
+- 開著的頁面每 3 秒看一次，按「更新」會馬上看。檔案停止變動 1.5 秒後才會出現。隱藏檔、`~$…` 和沒下載完的檔案會略過，`skip` 裡的資料夾也是。
+- 每個子資料夾是一個群組（`我的模型／玩具`）。顯示的名稱就是完整檔名，下載的就是原本的檔案。清單下面會寫資料夾在哪裡，旁邊的按鈕可以複製路徑。能打開頁面的人都看得到這個路徑。
+- 3MF 會用耗材的顏色畫成 3D，每一盤都照檔案裡的位置擺放。切過片的會顯示時間、克數和耗材。
+- 模型有手動塗的顏色、依高度換色、貼圖或漸層、負零件，或有自己耗材的修改器時，頁面改為顯示檔案裡的圖片，並寫明原因。檔案裡沒有圖片時，會畫出少了這些的 3D，也會寫明。耗材顏色支援 Bambu Studio 和 OrcaSlicer 的檔案，其他 3MF 用 3MF 標準裡的顏色。
+- 上限：檔案 500 MB、解開後 800 MB、300 萬個三角形、64 種顏色、處理時間 2 分鐘。超過上限或壞掉的檔案會留在清單上並寫明原因，仍然可以下載。
+- 在這些資料夾裡改檔名或搬移時，只要內容相同、原本的位置空了，任務、標記和列印紀錄就會跟著走，任務裡也會留一行說明。一個任務有好幾個模型時，全部搬到同一個資料夾才會跟著走。兩次檢查之間同時改了內容和檔名，就算新的模型。
+- 內容相同的兩個檔案是兩個模型。
+- 回收區和其他模型一樣。打開 `trashDays` 時，只會刪除檔案本身，以及刪完後已經空了的子資料夾。這個資料夾本身和其他種類的檔案一定會留著。在清空的位置再放檔案，算新的模型。
+- 3MF 不保留舊版本。`model-tasks shot` 和 MCP 工具用檔名就能找到這些模型；只有圖片的 3MF 會給那張圖片，沒有尺寸。
+- 哪個檔案是哪個模型，記在 `tasks.jsonl` 旁邊的 `drops.json`。轉換好的模型在 `versions/drops/`，可以刪除，會再做一次。
 
 ## 寫入與下載
 
@@ -145,7 +168,7 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 
 ## 更新程式
 
-改 `server.mjs`、`mesh.mjs`、`layouts.mjs`、`tune.mjs`、`tasks.mjs`、`trash.mjs` 或 `zip.mjs` 後要重新啟動；改 `public/` 或 `layouts/` 不用。`package.json` 的 `start` 帶有省記憶體的參數，用 launchd 等背景服務執行時請用同一組。
+改 `server.mjs`、`mesh.mjs`、`layouts.mjs`、`tune.mjs`、`tasks.mjs`、`trash.mjs`、`drops.mjs`、`slices.mjs` 或 `zip.mjs` 後要重新啟動；改了 `convert.mjs` 做出來的東西時，也要把它的 `MADE` 加 1，才會重做；改 `public/` 或 `layouts/` 不用。`package.json` 的 `start` 帶有省記憶體的參數，用 launchd 等背景服務執行時請用同一組。
 
 ## Lumina 疊色
 
@@ -169,7 +192,7 @@ npm start                            # 預設 port 8795，可用 MODELS_PORT 更
 ## 列印紀錄與更新
 
 - 紀錄存在 `printlog/log.json`，照片在同一資料夾（不進 git）。照片上傳前會縮小並去掉拍攝位置。AI 用 `model-tasks prints` 讀，`model-tasks list` 也會列出最近一次不合用的模型。`MODELS_PRINTLOG` 可改位置，測試時用。
-- 頁面不會自己更新，按搜尋旁的「更新」才會重抓模型、任務和正在看的模型。「新」和「有新版」是這個瀏覽器還沒打開過的版本。
+- 除了[放自己檔案的資料夾](#放自己檔案的資料夾)，頁面不會自己更新，按搜尋旁的「更新」才會重抓模型、任務和正在看的模型。「新」和「有新版」是這個瀏覽器還沒打開過的版本。
 
 ## 量尺寸、扭動、剖面、版本比較
 

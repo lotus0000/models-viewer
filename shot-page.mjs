@@ -82,7 +82,7 @@ export async function drawInPage({ id, name, views, cuts, at, radius, apart, pos
   const pieces = new Map();
   for (const x of v.shown.children) {
     const key = x.userData.part || x.userData.model.id, had = pieces.get(key), p = x.geometry.attributes.position.array;
-    if (had && !x.userData.part) had.times++;
+    if (had && !x.userData.part && !m.type) had.times++; // a 3MF has one shape for each colour
     else if (had) had.shapes.push(p);
     else pieces.set(key, { name: name || x.userData.part?.name || x.userData.model.stem || x.userData.model.label, times: 1, shapes: [p], color: "#" + x.material.color.getHexString() });
   }

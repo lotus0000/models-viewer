@@ -2,7 +2,7 @@
 // The task list on the command line, for the AIs. `model-tasks --help` explains it.
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { OWNER, places, readMarks, readPrints, readTasks, Refused, RESULTS, STATUSES, TYPES, writeTask } from "./tasks.mjs";
+import { OWNER, places, printName, readMarks, readPrints, readTasks, Refused, RESULTS, STATUSES, TYPES, writeTask } from "./tasks.mjs";
 
 const HELP = {
   main: `usage: model-tasks [-h] {list,show,prints,shot,add,log} ...
@@ -81,6 +81,7 @@ in mm, the volume and whether the model is closed. Changes nothing.
 
   model-tasks shot lid                          a model on the page: an STL file name without .stl
   model-tasks shot some/folder/new_part.stl     any STL file, by its path
+  model-tasks shot 'dragon v2.3mf'              a 3MF in the drop folder, by its file name
   model-tasks shot asm-box                      an assembly, by its id or folder name
   model-tasks shot 'Robot whole'                a figure, by series and name
 
@@ -261,7 +262,8 @@ function marks(id, full) {
 }
 // The owner's print results. With problems, only models whose latest print was not good.
 function prints(model = "", problems = false) {
-  for (const [key, all] of Object.entries(readPrints(at))) {
+  for (const [kept, all] of Object.entries(readPrints(at))) {
+    const key = printName(at, kept);
     if (!all.length || (model && key.split("/").at(-1).replace(/\.stl$/, "") !== model.replace(/\.stl$/, "")) || (problems && all.at(-1).result === "good")) continue;
     console.log(`列印 ${key}`);
     for (const e of problems ? all.slice(-1) : all) {

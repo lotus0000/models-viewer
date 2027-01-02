@@ -23,6 +23,10 @@ export const words = {
   "這件作品沒有 3D 預覽，只顯示圖片": "This work has no 3D preview, only a picture", "列印步驟": "Print steps", "打開這個零件": "Open this part", "點畫面上的零件看名稱，點下面的按鈕打開零件": "Click a part in the view for its name, or a button below to open it",
   "按「拆開」看零件怎麼接，點零件看名稱和在第幾盤": "Press Explode to see how the parts join. Click a part for its name and plate.", "按「扭動」再拖零件，關節會跟著轉；按「姿勢」換成擺好的姿勢": "Press Twist and drag a part to turn its joint. Pose shows ready-made poses.",
   "缺少 {n} 種零件：{names}": "{n} {n|part is|parts are} missing: {names}", "、": ", ", "試印件": "Test prints", "舊版": "Old versions", "組裝圖": "Assembly",
+  // files that somebody put in the drop folder
+  "把 STL 或 3MF 放進這個資料夾，就會出現在上面：": "Put STL or 3MF files in this folder, and they appear above:", "複製": "Copy", "複製資料夾位置": "Copy the folder's path", "已複製": "Copied", "已選取": "Selected", "找不到這個資料夾": "This folder does not exist", "讀不到這個資料夾": "This folder cannot be read", "有 {n} 個檔案讀不到": "{n} {n|file|files} cannot be read",
+  "下載 3MF": "Download 3MF", "正在準備 3D 畫面，好了會自己出現": "Getting the 3D view ready. It appears by itself.", "{why}，所以這裡顯示檔案裡的圖片，不是 3D": "{why}, so this is the picture in the file and not a 3D view", "{why}，檔案裡也沒有圖片可以顯示": "{why}, and there is no picture in the file to show", "{why}，畫不出來": "{why}, so it cannot be drawn",
+  "{what}，這裡的 3D 沒有畫出來": "{what}; the 3D view here leaves that out", "檔案裡有 {n} 盤": "{n} plates in this file", "檔案裡有 {n} 盤，圖片是第一盤": "{n} plates in this file; the picture shows the first",
   // errors
   "檔案已更新或不存在，請按「更新」": "The file changed or is gone. Press Refresh.", "伺服器錯誤 {n}": "Server error {n}", "伺服器錯誤": "Server error", "模型是空的": "The model is empty", "檔案已不存在，請重新整理": "The file is gone. Reload the page.", "預覽檔格式不對": "The preview file is not in the right format",
   "連線失敗，登入可能已過期，請重新整理": "No connection. Your login may have expired; reload the page.", "連線失敗，請重新整理": "No connection. Reload the page.", "連線失敗，登入可能已過期，請重新載入頁面": "No connection. Your login may have expired; reload the page.", "無法載入清單，請重新整理（登入可能已過期）": "Could not load the list. Reload the page (your login may have expired).",
@@ -63,6 +67,9 @@ export const words = {
 };
 // What the server sends. {x} stands for the part that changes.
 export const server = {
+  "自己放的檔案": "Your own files", "檔案太大或太複雜": "The file is too big or too complex", "檔案壞了或不完整": "The file is damaged or not complete", "檔案讀到一半失敗": "Reading the file failed halfway", "檔案裡沒有 3D 形狀": "There are no 3D shapes in the file", "顏色太多": "There are too many colours",
+  "顏色會隨高度改變": "The colour changes with the height", "模型上有手動塗的顏色": "Colours are painted on the model", "模型用漸層或貼圖上色": "The model is coloured with gradients or images", "有這裡畫不出來的形狀": "Some shapes are of a kind that cannot be drawn here", "有用來挖空的零件": "Some parts cut a hole into others", "有只換部分顏色的範圍": "Some areas have another colour",
+  "檔案改了名字或位置：{x}": "The file has another name or place: {x}", "檔案正在更新，請稍後再試": "The file is being replaced. Try again shortly.",
   "專案": "Project", "Orca：{x}": "Orca: {x}", "Lumina 作品庫": "Lumina library", "Lumina 範例": "Lumina sample", "Lumina 下載": "Lumina download", "Lumina 疊色": "Lumina layered colours", "手辦": "Figures", "疊色 {x}": "Layered print {x}", "範例：{x}": "Sample: {x}", "從 git 重做": "rebuilt from git", "主人": "Owner",
   "設計檔有 {x} 個零件還沒對應到模型，沒有顯示": "Parts in the design with no matching model, not shown: {x}", "讀不到設計檔的排列，目前是上次的位置": "Could not read the design's layout. These are the last known positions.",
   "要在這裡調整尺寸，請安裝 OpenSCAD（openscad.org），再重新啟動": "To adjust sizes here, install OpenSCAD (openscad.org) and start again", "要切片，請安裝 Bambu Studio": "To slice it, install Bambu Studio", "沒有安裝 OpenSCAD，零件排列不會跟著設計檔更新": "OpenSCAD is not installed, so the layout does not follow the design file",

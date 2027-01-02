@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { pack } from "./mesh.mjs";
+import { server as WHY } from "./public/en.js";
 import { Problem, similar, takePictures, VIEWS } from "./shot.mjs";
 import { OWNER, readMarks, readTasks, Refused, STATUSES, TYPES, writeTask } from "./tasks.mjs";
 
@@ -23,6 +24,8 @@ How to work on a task:
 4. Change the design (OpenSCAD, CadQuery, ...) with your own tools and export the STL over the old file. These tools never change a model file.
 5. look_at_model again with compare: true (green was added, red was removed), and once more at the spot. Check that the model is closed.
 6. update_task with status "review", what you changed, and the new sizes. Give the person the page link of the model. Only the person decides that it is done.
+
+Files that the person put in their own folder can also be 3MF. Look at those like an STL file; positions are as placed on the plates. Not for a 3MF: compare, and marks or sizes when list_models says it has only a picture. You cannot export over them: ask for the design, or make a new STL.
 
 Without a mark, or for a new model, begin at step 4. If you notice something the person should decide, use add_task.`;
 
@@ -81,7 +84,9 @@ function wrong(x, s, name) {
 }
 
 const short = (n, digits = 2) => String(Number(n.toFixed(digits)) || 0), dims = (size) => `${size.map((n) => short(n)).join(" x ")} mm`;
-const when = (at) => new Date(at).toLocaleString("sv").slice(0, 16), bare = (name) => name.replace(/\.stl$/i, "").toLowerCase();
+const when = (at) => new Date(at).toLocaleString("sv").slice(0, 16), bare = (name) => name.replace(/\.stl$/i, "").toLowerCase(), short3mf = (m) => m.type === "3MF" && m.name.replace(/(\.gcode)?\.3mf$/i, "");
+// What can be done with a file from the drop folder that is not an ordinary STL.
+const kindOf = (m) => m.busy ? "just put there, not ready yet" : m.picture === "none" ? `cannot be shown: ${WHY[m.why] || m.why}` : m.picture === "png" ? `3MF, only the picture in the file: ${WHY[m.why] || m.why}` : m.type === "3MF" ? "3MF, in its own colours; no earlier versions are kept" : "";
 
 /** Answer MCP messages. `open()` gives the page, starting it if needed: { url, records }. Returns a function that ends it. */
 export function serveMcp({ open, input = process.stdin, output }) {
@@ -94,7 +99,7 @@ export function serveMcp({ open, input = process.stdin, output }) {
     if (!r.ok) throw new Problem(`the page at ${url} answered ${r.status}`);
     const { models, layouts, deleted = [], gone = [], english = {} } = await r.json(), say = (x) => english[x] || x, tasks = readTasks(records);
     const all = [
-      ...models.map((m) => ({ id: m.id, name: m.stem || [m.series, m.label].filter(Boolean).join(" "), label: say(m.label), title: m.title, project: say(m.title), file: m.file, old: m.kind === "old", v: m.v, at: m.mtime, versions: m.versions || [], tune: m.tune?.controls || [], stem: m.stem })),
+      ...models.map((m) => ({ id: m.id, name: m.stem || [m.series, m.label].filter(Boolean).join(" "), label: say(m.label), title: m.title, project: say(m.title), file: m.file, old: m.kind === "old", v: m.v, at: m.mtime, versions: m.versions || [], tune: m.tune?.controls || [], stem: m.stem, type: m.type, box: m.box, picture: m.picture, why: m.why, busy: m.busy, slice: m.type && m.slices[0] })),
       ...layouts.map((a) => ({ id: a.id, name: a.id, label: `${say(a.title)}, assembled`, title: a.title, project: say(a.title), parts: Object.keys(a.parts || {}), at: 0, versions: [], tune: [] })),
     ].map((m) => ({ ...m, link: `${url}/#${m.id}` }));
     const about = (t) => (m) => (m.title === t.project || !t.project) && (m.stem ? t.models.includes(m.stem) : false);
@@ -105,7 +110,7 @@ export function serveMcp({ open, input = process.stdin, output }) {
     return { url, records, all, say, tasks, about, away, deleted };
   }
   function find(all, name, deleted = []) {
-    const want = bare(name), hits = all.filter((m) => [m.id, m.name, m.label, m.file].some((x) => x && bare(x) === want)).sort((a, b) => a.old - b.old || b.at - a.at);
+    const want = bare(name), hits = all.filter((m) => [m.id, m.name, m.label, m.file, short3mf(m)].some((x) => x && bare(x) === want)).sort((a, b) => a.old - b.old || b.at - a.at);
     if (hits.length) return { ...hits[0], others: hits.slice(1) };
     if (deleted.some((m) => [m.id, m.stem, m.label, m.file].some((x) => x && bare(x) === want))) throw new Problem(`"${name}" is in the recycle bin: the person deleted it. They can put it back on the page.`);
     const near = similar(name, all.map((m) => m.name));
@@ -128,8 +133,8 @@ export function serveMcp({ open, input = process.stdin, output }) {
       const { url, all, say, tasks, about } = await look(), want = search.toLowerCase(), open = [...tasks.values()].filter((t) => t.status !== "done");
       const found = all.filter((m) => [m.name, m.label, m.project, m.title].some((x) => x?.toLowerCase().includes(want))).sort((a, b) => a.project.localeCompare(b.project) || b.at - a.at), rows = [];
       for (const m of found.slice(0, 60)) {
-        const size = m.stem ? await sizeOf(url, m).then(dims, () => "size unknown") : "", mine = open.filter((t) => about(t)(m)).map((t) => `#${t.id}`);
-        rows.push([`- ${m.name}${m.label && m.label !== m.name ? ` (${m.label})` : ""}`, `project ${m.project}`, m.parts ? `assembly of ${m.parts.join(", ")}` : size, m.at && `changed ${when(m.at)}`, m.old && "an old copy", m.versions.length && `${m.versions.length} earlier version${m.versions.length > 1 ? "s" : ""} kept`, m.tune.length && `can be changed on the page: ${controls(m, say)}`, mine.length && `open tasks ${mine.join(", ")}`, `id ${m.id}`, m.link].filter(Boolean).join(" | "));
+        const size = m.type ? (m.box ? dims(m.box) : "") : m.stem ? await sizeOf(url, m).then(dims, () => "size unknown") : "", mine = open.filter((t) => about(t)(m)).map((t) => `#${t.id}`);
+        rows.push([`- ${m.name}${m.label && m.label !== m.name ? ` (${m.label})` : ""}`, `project ${m.project}`, m.parts ? `assembly of ${m.parts.join(", ")}` : size, kindOf(m), m.slice?.seconds && `sliced: ${Math.round(m.slice.seconds / 60)} min, ${short(m.slice.grams, 1)} g`, m.at && `changed ${when(m.at)}`, m.old && "an old copy", m.versions.length && `${m.versions.length} earlier version${m.versions.length > 1 ? "s" : ""} kept`, m.tune.length && `can be changed on the page: ${controls(m, say)}`, mine.length && `open tasks ${mine.join(", ")}`, `id ${m.id}`, m.link].filter(Boolean).join(" | "));
       }
       if (!found.length) rows.push(all.length ? `Nothing contains "${search}". Without search you get all ${all.length}.` : "There are no models yet. Export an STL file into the folder.");
       if (found.length > rows.length) rows.push(`${found.length - rows.length} more; use search.`);
@@ -148,11 +153,11 @@ export function serveMcp({ open, input = process.stdin, output }) {
         } finally { await rm(out, { recursive: true, force: true }); }
       });
       looking = mine.catch(() => {});
-      const r = await mine, span = ["X", "Y", "Z"].map((a, k) => `${a} ${short(r.low[k])} to ${short(r.high[k])}`).join(", "), names = (list) => list.slice(0, 12).map((p) => say(p.name) + (p.times > 1 ? ` x${p.times}` : "")).join(", ");
+      const r = await mine, span = r.size && ["X", "Y", "Z"].map((a, k) => `${a} ${short(r.low[k])} to ${short(r.high[k])}`).join(", "), names = (list) => list.slice(0, 12).map((p) => say(p.name) + (p.times > 1 ? ` x${p.times}` : "")).join(", ");
       return [{ type: "text", text: [
         `${m.name}, project ${m.project}${m.file ? `, file ${m.file}, changed ${when(m.at)}` : ""}`,
-        `Size ${dims(r.size)} (${span})`, `Volume ${short(r.volume / 1000)} cm3`,
-        r.openEdges ? `Not closed: ${r.openEdges} edges are open${r.parts.length > 1 ? ` in ${names(r.parts.filter((p) => p.openEdges))}` : ""}. It may not print right, and the volume is not exact.` : "Closed (watertight)",
+        r.size && `Size ${dims(r.size)} (${span})`, r.size && `Volume ${short(r.volume / 1000)} cm3`,
+        !r.size ? "" : r.openEdges ? `Not closed: ${r.openEdges} edges are open${r.parts.length > 1 ? ` in ${names(r.parts.filter((p) => p.openEdges))}` : ""}. It may not print right, and the volume is not exact.` : "Closed (watertight)",
         r.parts.length > 1 && `Parts: ${names(r.parts)}`, m.tune.length && `Sizes in the design: ${controls(m, say)}`,
         ...r.notes.map((x) => `Note: ${say(x).replace(/--(?=[a-z])/g, "")}`),
         m.others.length && `Other models with this name: ${m.others.map((o) => `${o.id} (${o.project}, ${o.file})`).join("; ")}`,

@@ -8,6 +8,7 @@ import path from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { wholeStl } from "./mesh.mjs";
 import { serve } from "./serve.mjs";
+import { server as ENGLISH_WHY } from "./public/en.js";
 import { drawInPage } from "./shot-page.mjs";
 
 export const VIEWS = ["front", "back", "left", "right", "top", "bottom", "iso"];
@@ -70,7 +71,7 @@ export function similar(name, names) {
 // A model on the page by name: an STL without .stl, an assembly's folder or id, or a figure.
 function find(name, { models, layouts, deleted = [] }) {
   const all = [
-    ...models.map((m) => ({ id: m.id, name: m.stem || [m.series, m.label].filter(Boolean).join(" "), where: `${m.title}，${m.source}：${m.file}`, names: [m.id, m.stem, m.label, m.series, m.series && `${m.series} ${m.label}`], rank: (m.kind === "old" ? 2 : 0) + (m.source === "專案" || m.picture ? 0 : 1), at: m.mtime })),
+    ...models.map((m) => ({ id: m.id, name: m.stem || [m.series, m.label].filter(Boolean).join(" "), where: `${m.title}，${m.source}：${m.file}`, model: m, names: [m.id, m.stem, m.type === "3MF" ? m.stem.replace(/(\.gcode)?\.3mf$/i, "") : undefined, m.label, m.series, m.series && `${m.series} ${m.label}`], rank: (m.kind === "old" ? 2 : 0) + (m.source === "專案" || m.picture ? 0 : 1), at: m.mtime })),
     ...layouts.map((a) => ({ id: a.id, name: a.id, where: `${a.title}，組裝圖`, names: [a.id, a.title, `${a.title} 組裝圖`], rank: 0, at: 0 })),
   ];
   const wanted = name.replace(/\.stl$/i, "").toLowerCase(), hits = all.filter((x) => x.names.some((n) => n?.toLowerCase() === wanted)).sort((a, b) => a.rank - b.rank || b.at - a.at);
@@ -100,6 +101,7 @@ async function readStl(file) {
  *          None of these: one sheet with every view. With cuts, views says from where to look at them.
  *  apart, pose, compare: the exploded view, a figure's pose by name, the difference with the previous version. english: labels and notes in English.
  *  out:    folder for the PNG files; a new temporary one if missing. url: the page. signal: stops it early.
+ *  A 3MF of which the page has only the picture that is in it gives that picture, and size, low, high, volume and openEdges are missing.
  *  Returns { name, where, others, size, low, high, volume (mm³), openEdges (0: closed), parts, notes, files: [{ file, what }] }. */
 export async function takePictures({ model, views = [], cuts = [], at, radius, apart = false, pose = "", compare = false, english = false, out, url = `http://127.0.0.1:${process.env.MODELS_PORT || 8795}`, signal }) {
   const chrome = findChrome();
@@ -110,8 +112,25 @@ export async function takePictures({ model, views = [], cuts = [], at, radius, a
   if (radius !== undefined && !(at && radius > 0)) throw new Problem("--radius needs --at, and must be more than 0");
   if (compare && (apart || pose) || apart && pose) throw new Problem("--apart, --pose and --compare can't be combined");
   if (at && (apart || pose)) throw new Problem("--at can't be combined with --apart or --pose: the parts are not where the file has them");
+  if (model.includes("/") && /\.3mf$/i.test(model)) throw new Problem("a 3MF can be shown only when it is on the page: put it in the page's drop folder and give its file name");
   const isFile = model.includes("/") || (/\.stl$/i.test(model) && existsSync(model));
   if (isFile) await readStl(model);
+  if (!isFile) {
+    const hit = find(model, await ask(url)), m = hit.model;
+    if (m?.type && m.busy) throw new Problem(`"${hit.name}" has just been put there and is not ready yet; try again in a moment`);
+    if (m?.type && m.picture === "none") throw new Problem(`"${hit.name}" can't be shown. ${ENGLISH_WHY[m.why] || m.why}`);
+    if (m?.type === "3MF" && compare) throw new Problem("--compare: earlier versions of a 3MF are not kept");
+    if (m?.type && m.picture === "png") {
+      if (views.length || cuts.length || at || apart || pose) throw new Problem(`"${hit.name}" can't be seen from a side, cut open or looked at closely: the page has only the picture that is in the file. ${ENGLISH_WHY[m.why] || m.why}`);
+      const r = await fetch(`${url}/api/picture/${m.id}.png`, { signal });
+      if (!r.ok) throw new Problem(`the page at ${url} answered ${r.status}`);
+      const folder = out ? path.resolve(out) : await mkdtemp(path.join(tmpdir(), "model-shot-")), file = path.join(folder, `${hit.name.replace(/[^\p{L}\p{N}._-]+/gu, "_")}.png`);
+      await mkdir(folder, { recursive: true });
+      await writeFile(file, Buffer.from(await r.arrayBuffer()));
+      const what = english ? "the picture in the file" : "檔案裡的圖片";
+      return { name: hit.name, where: hit.where, others: hit.others.map(({ id, where }) => ({ id, where })), parts: [], notes: [english ? `This is only the picture that is in the file, so there is no size, volume or view from another side. ${ENGLISH_WHY[m.why] || m.why}.` : `${m.why}，所以只有檔案裡的圖片，沒有尺寸、體積和其他角度`], files: [{ file, what }] };
+    }
+  }
   if (!existsSync(chrome)) throw new Problem(`Google Chrome is missing: ${chrome}. Install it, or set CHROME to the program of another Chrome or Chromium`);
   const { default: puppeteer, TimeoutError } = await import("puppeteer-core").catch(() => { throw new Problem(`puppeteer-core is missing; run "npm install" in ${import.meta.dirname}`); });
 
@@ -193,7 +212,7 @@ export async function takePictures({ model, views = [], cuts = [], at, radius, a
       await writeFile(file, Buffer.from(png, "base64"));
       files.push({ file, what });
     }
-    return { name: hit.name, where: hit.where, others: hit.others.map(({ id, where }) => ({ id, where })), ...made.facts, notes: made.notes, files };
+    return { name: hit.name, where: hit.where, others: hit.others.map(({ id, where }) => ({ id, where })), ...made.facts, notes: [...(hit.model?.misses || []).map((x) => (english ? `${ENGLISH_WHY[x] || x}; the 3D view leaves that out` : `${x}，這裡的 3D 沒有畫出來`)), ...made.notes], files };
   };
   const working = job();
   working.catch(() => {});
@@ -222,10 +241,10 @@ export async function shotCommand(options) {
     const r = await takePictures({ ...options, signal: stop.signal });
     console.log(`${r.name}（${r.where}）`);
     for (const o of r.others) console.log(`   同名的還有 ${o.id}：${o.where}`);
-    console.log(`大小 ${r.size.map((x) => n(x)).join(" × ")} mm（${["X", "Y", "Z"].map((a, k) => `${a} ${n(r.low[k])}~${n(r.high[k])}`).join("，")}）`);
-    console.log(`體積 ${n(r.volume / 1000)} cm³`);
+    if (r.size) console.log(`大小 ${r.size.map((x) => n(x)).join(" × ")} mm（${["X", "Y", "Z"].map((a, k) => `${a} ${n(r.low[k])}~${n(r.high[k])}`).join("，")}）`);
+    if (r.size) console.log(`體積 ${n(r.volume / 1000)} cm³`);
     const some = (parts, most) => parts.slice(0, most).map((p) => p.name + (p.times > 1 ? ` ×${p.times}` : "")).join("、") + (parts.length > most ? `，還有 ${parts.length - most} 種` : "");
-    console.log(r.openEdges ? `沒有封閉：有 ${r.openEdges} 條邊沒接好${r.parts.length > 1 ? `（${some(r.parts.filter((p) => p.openEdges), 6)}）` : ""}，體積和剖面的填色可能不對` : "封閉");
+    if (r.size) console.log(r.openEdges ? `沒有封閉：有 ${r.openEdges} 條邊沒接好${r.parts.length > 1 ? `（${some(r.parts.filter((p) => p.openEdges), 6)}）` : ""}，體積和剖面的填色可能不對` : "封閉");
     if (r.parts.length > 1) console.log(`零件 ${some(r.parts, 12)}`);
     for (const x of r.notes) console.log(`注意：${x}`);
     for (const f of r.files) console.log(`圖（${f.what}）：${f.file}`);

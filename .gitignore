@@ -4,6 +4,7 @@ node_modules/
 /tasks.jsonl.lock
 /deleted.json
 /deleted.json.lock
+/drops.json
 .DS_Store
 /versions/
 /printlog/

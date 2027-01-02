@@ -69,8 +69,9 @@ const mentions = (text, stem) => new RegExp(`(?<![\\p{L}\\p{N}_])${quote(stem)}(
 const beside = (name, stem) => name.startsWith(stem) && /^(\.[A-Za-z0-9]{1,8}|\.gcode\.3mf)$/i.test(name.slice(stem.length));
 
 /** Looks at the files for one list. Made new each time, so that it sees them as they are now.
- *  `world`: { roots, stores, folders, never, skip, scads }, all real paths.
+ *  `world`: { roots, drops, stores, folders, never, skip, skipInDrops, scads }, all real paths.
  *  roots: the folders with models. stores: folders in which the page keeps prints and versions. folders: others that the settings allow.
+ *  drops: those of the roots in which every model is a file by itself (drops.mjs), with their own names of folders that are left out.
  *  never: this program, its data and the home folder. skip: names of folders that are not looked into. scads: every design that is known. */
 export class Finder {
   constructor(world) { this.world = world; this.texts = new Map(); this.listings = new Map(); this.sets = new Map(); this.needed = new Map(); this.origins = new Map(); this.reached = new Map(); this.unread = []; }
@@ -123,7 +124,7 @@ export class Finder {
     const found = new Map(), kept = [], add = (file, why) => { if (!found.has(file)) found.set(file, why); };
     for (const f of unit.own) add(f, "模型檔");
     for (const f of unit.slices) add(f, "切片檔");
-    if (unit.stem) for (const f of unit.own) for (const e of names(path.dirname(f))) if (e.isFile() && beside(e.name, unit.stem)) add(path.join(path.dirname(f), e.name), "同資料夾、同檔名");
+    if (unit.stem && !unit.alone) for (const f of unit.own) for (const e of names(path.dirname(f))) if (e.isFile() && beside(e.name, unit.stem)) add(path.join(path.dirname(f), e.name), "同資料夾、同檔名");
     // An earlier export that a project put aside keeps its place: archive/<any name>/stl/lid.stl was stl/lid.stl.
     if (!unit.copy) for (const dir of unit.projects) for (const f of this.listing(dir)) {
       const parts = path.relative(dir, f).split(path.sep), i = parts.indexOf("archive");
@@ -200,7 +201,7 @@ export class Finder {
   drive(dir) { const up = path.dirname(dir); return up === dir || look(dir)?.dev !== look(up)?.dev; }
   /** Why this may never be deleted, or null. */
   forbidden(p, { folder = false, why = "" } = {}) {
-    const { roots, stores, folders, never, skip } = this.world, s = look(p), declared = why === "設定裡登記的", archive = why === "封存的舊匯出檔";
+    const { roots, drops = [], stores, folders, never } = this.world, s = look(p), declared = why === "設定裡登記的", archive = why === "封存的舊匯出檔";
     if (!s || real(p) !== p) return "不是一般的檔案";
     if (folder ? !s.isDirectory() : !s.isFile()) return "不是一般的檔案";
     if (folder && (this.drive(p) || [...roots, ...stores, ...never].some((d) => d === p || inside(d, p)))) return "這個資料夾不能刪";
@@ -208,6 +209,8 @@ export class Finder {
     const root = roots.filter((d) => inside(p, d)).sort((a, b) => b.length - a.length)[0];
     const allowed = declared && folders.some((d) => (folder && d === p) || inside(p, d));
     if (!root && !allowed) return "在設定的資料夾外面";
+    const drop = drops.some((d) => inside(p, d)), skip = drop ? this.world.skipInDrops : this.world.skip;
+    if (drop && why !== (folder ? "" : "模型檔")) return "這個資料夾不能刪"; // only the models in it, one by one, and folders that are then empty
     if (never.some((d) => inside(p, d) && !(root && inside(root, d)) && d !== this.world.home)) return "這個資料夾不能刪";
     if (!declared && path.relative(root, p).split(path.sep).some((n) => n.startsWith(".") || (skip.has(n) && !(archive && n === "archive")))) return "在略過的資料夾裡";
     return null;
@@ -241,7 +244,7 @@ export class Finder {
       const rest = this.listing(dir).filter((f) => !going.some((x) => x.path === f || (x.folder && inside(f, x.path))));
       if (rest.length && !whole.includes(dir) && !others.some((o) => [...this.belongs(o).keys()].some((f) => inside(f, dir)))) loose.push({ path: dir, why: "這個專案資料夾沒有別的模型，但還有其他檔案" });
     }
-    if (!unit.copy && !unit.declared.length && ![...mine.keys()].some((f) => CAD.test(f) || SCRIPT.test(f))) loose.push({ path: "", why: "沒有登記設計檔在哪裡" });
+    if (!unit.copy && !unit.alone && !unit.declared.length && ![...mine.keys()].some((f) => CAD.test(f) || SCRIPT.test(f))) loose.push({ path: "", why: "沒有登記設計檔在哪裡" });
     return { going: kept, shared, loose, empty: this.emptied(kept) };
   }
   // The folders that a file is in, up to the folder with the models, as far as they may be deleted.

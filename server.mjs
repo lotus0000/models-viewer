@@ -9,9 +9,11 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { brotliCompress, brotliDecompress, constants, gunzip as gunzipCallback, gzip as gzipCallback } from "node:zlib";
+import { brotliCompress, brotliDecompress, constants, createBrotliDecompress, gunzip as gunzipCallback, gzip as gzipCallback } from "node:zlib";
+import { Drops, followers, foldersOf } from "./drops.mjs";
 import { readLayout } from "./layouts.mjs";
 import { pack, wholeStl } from "./mesh.mjs";
+import { filamentsOf, sliceFacts } from "./slices.mjs";
 import { OWNER, places, readPrints as readLog, readTasks, RESULTS, STATUSES, writeMarks, writePrints, writeTask } from "./tasks.mjs";
 import { changeBin, copyOf, Damaged, daysOf, describe, dueAt, erase, Finder, hashOf, holds, inspect, nameOf, readBin, real, seal, Stay, stays } from "./trash.mjs";
 import { makeTuned, readTune, readValues, Refused } from "./tune.mjs";
@@ -27,7 +29,7 @@ const NAMES = process.env.MODELS_NAMES || path.join(PUBLIC, "..", "names.json");
 const names = async () => JSON.parse(await readFile(NAMES, "utf8").catch((e) => { if (e.code === "ENOENT") return "[]"; throw e; })); // the npm package has none
 const RECORDS = places(process.env, path.join(PUBLIC, "..")), { printlog: PRINTLOG, marks: MARKS, deleted: BIN } = RECORDS; // tasks, marks and print records
 // depth: 1 = <root>/<project>/..., 2 = <root>/<project>/<worktree>/...
-const { roots: ROOTS, hosts, openscad = "/opt/homebrew/bin/openscad", lumina: LUMINA, quick: QUICK, skip = [], trashDays, trashSources = {}, trashFolders = [] } = JSON.parse(await readFile(process.env.MODELS_CONFIG || path.join(PUBLIC, "..", "config.json"), "utf8"));
+const { roots: ROOTS, hosts, openscad = "/opt/homebrew/bin/openscad", lumina: LUMINA, quick: QUICK, skip = [], dropFolders, trashDays, trashSources = {}, trashFolders = [] } = JSON.parse(await readFile(process.env.MODELS_CONFIG || path.join(PUBLIC, "..", "config.json"), "utf8"));
 // QUICK is set when cli.mjs started the server for someone's own folders: the page then follows the browser's language,
 // big folders open sooner, and programs that are not installed (openscad or slicer is null) are named on the page.
 const ABSENT = QUICK && {
@@ -40,6 +42,9 @@ const HOSTS = new Set([...hosts, `127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 const ORIGINS = new Set([...hosts.map((h) => `https://${h}`), `http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8" };
 
+// Folders in which the owner puts files by hand (drops.mjs). One that is also a folder with projects stays that.
+const DROPS = foldersOf(dropFolders).filter(({ dir }) => !ROOTS.some((r) => real(r.dir) === real(dir)) || console.error("dropFolders: already one of the roots:", dir));
+const APART = new Set(DROPS.flatMap(({ dir }) => [dir, real(dir)]));
 const DAYS = daysOf(trashDays); // after this many days in the recycle bin the files are deleted; null: never
 let unread = []; // folders that could not be looked into
 async function walk(dir, out) {
@@ -48,7 +53,7 @@ async function walk(dir, out) {
   await Promise.all(entries.map((e) => {
     if (e.name.startsWith(".") || SKIP.has(e.name)) return;
     const p = path.join(dir, e.name);
-    if (e.isDirectory()) return walk(p, out); // symlinks are neither, so never followed
+    if (e.isDirectory()) return APART.has(p) ? undefined : walk(p, out); // symlinks are neither, so never followed
     if (e.isFile() && /\.(stl|scad|gcode\.3mf)$/i.test(e.name)) out.push(p);
   }));
 }
@@ -62,6 +67,7 @@ async function keepVersions(found) {
   let changed = false;
   for (const { file, info } of found) {
     const id = versionId(info.hash), had = Object.hasOwn(versions, info.key) ? versions[info.key] : [];
+    if (info.picture) continue; // a .3mf, or nothing that can be read
     if (info.hash.length !== 64 || had.some((v) => v.id === id) || Date.now() - info.mtime < 10000) continue;
     const body = await readFile(file);
     // Skip a file that is still being written; the next scan will see it finished.
@@ -90,7 +96,7 @@ async function makeMesh(v) {
   if (await stat(file).catch(() => null)) return file;
   let stl = await readFile(path.join(VERSIONS, `${v}.stl.gz`)).then(gunzip, () => null);
   for (const hit of stl ? [] : index.values()) {
-    if (versionOf(hit) !== v) continue;
+    if (versionOf(hit) !== v || hit.info.picture) continue;
     const body = await readFile(hit.file).catch(() => null);
     if (body && versionId(createHash("sha256").update(body).digest("hex")) === v) { stl = body; break; }
   }
@@ -106,7 +112,7 @@ let preparing = false;
 async function prepareMeshes() {
   if (preparing) return;
   preparing = true;
-  for (const hit of index.values()) await meshFile(versionOf(hit)).catch((e) => console.error("mesh", hit.file, e.message));
+  for (const hit of index.values()) if (!hit.info.picture) await meshFile(versionOf(hit)).catch((e) => console.error("mesh", hit.file, e.message));
   preparing = false;
 }
 
@@ -195,32 +201,6 @@ async function contentHash(file, s) {
   return hash;
 }
 
-// Grams of each colour, the same material and colour added together. Nothing at all when a line cannot be
-// read: a cost worked out from only some of the filament would look right and be too low.
-function filamentsOf(list) {
-  if (!Array.isArray(list)) return undefined;
-  const sums = new Map();
-  for (const f of list) {
-    if (typeof f?.type !== "string" || !f.type || typeof f.color !== "string" || !/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(f.color) || !Number.isFinite(f.grams) || f.grams < 0) return undefined;
-    const color = f.color.slice(0, 7).toUpperCase(), key = `${f.type} ${color}`;
-    sums.set(key, { type: f.type, color, grams: (sums.get(key)?.grams || 0) + f.grams });
-  }
-  const used = [...sums.values()].map((f) => ({ ...f, grams: Math.round(f.grams * 100) / 100 })).filter((f) => f.grams);
-  return used.length ? used : undefined;
-}
-// The same from the <plate>s of a slice. A plate that names no filament makes it unknown, unless it says it weighs 0.
-function slicedFilaments(info) {
-  const all = [];
-  for (const [plate] of info.matchAll(/<plate>[\s\S]*?<\/plate>/g)) {
-    const lines = [...plate.matchAll(/<filament\s[^>]*>/g)].map(([line]) => {
-      const value = (key) => line.match(new RegExp(`\\s${key}="([^"]*)"`))?.[1];
-      return { type: value("type"), color: value("color"), grams: /^\d+(\.\d+)?$/.test(value("used_g")) ? Number(value("used_g")) : NaN };
-    });
-    if (!lines.length && Number(plate.match(/key="weight" value="([\d.]+)"/)?.[1] ?? NaN) !== 0) return undefined;
-    all.push(...lines);
-  }
-  return filamentsOf(all);
-}
 // Print facts from a Bambu Studio slice.
 const sliceCache = new Map();
 async function readSlice(file, s) {
@@ -228,15 +208,7 @@ async function readSlice(file, s) {
   if (old?.tag === tag) return old.facts;
   const part = async (name) => (await unzip(file, name)).toString("utf8");
   const [info, settings] = await Promise.all([part("Metadata/slice_info.config"), part("Metadata/project_settings.config").then(JSON.parse)]);
-  const sum = (key) => [...info.matchAll(new RegExp(`key="${key}" value="([\\d.]+)"`, "g"))].reduce((n, m) => n + Number(m[1]), 0);
-  const facts = {
-    copies: (info.match(/<object /g) || []).length || 1,
-    seconds: sum("prediction"), grams: sum("weight"),
-    walls: Number(settings.wall_loops), bottoms: Number(settings.bottom_shell_layers),
-    layer: Number(settings.layer_height), support: settings.enable_support === "1",
-    filament: [settings.filament_type].flat()[0], plate: settings.curr_bed_type, printer: settings.printer_model || settings.printer_settings_id,
-    filaments: slicedFilaments(info),
-  };
+  const facts = sliceFacts(info, settings);
   sliceCache.set(file, { tag, facts });
   return facts;
 }
@@ -365,6 +337,20 @@ let bin = { entries: {}, gone: [] }, binProblem, allFiles = [];
 function loadBin() {
   try { bin = readBin(BIN); binProblem = undefined; } catch (e) { binProblem = "回收區的紀錄讀不到，所以不會刪任何檔案"; console.error("recycle bin", e.message); }
 }
+loadBin();
+const drops = DROPS.length ? new Drops({ folders: DROPS, file: RECORDS.drops, cache: path.join(VERSIONS, "drops"), meshes: MESHES, skip, others: ROOTS.flatMap((r) => [r.dir, real(r.dir)]),
+  taken: (id) => [...Object.entries(bin.entries), ...bin.gone.map((e) => ["", e])].some(([key, e]) => key === id || e?.ids?.includes?.(id)),
+  // Tasks know a model by its folder and name, so they are told when those change. Marks and print records know it by its id.
+  moved(files) {
+    for (const { id, from, to, ...change } of followers(readTasks(RECORDS).values(), files)) writeTask(RECORDS, { id, by: "models-viewer", type: "note", text: `檔案改了名字或位置：${from.join("、")} → ${to.join("、")}`, ...change });
+  } }) : null;
+let dropCode = ""; // what the list now on the page was made from
+function dropHit({ file, folder, rel, id, hash, tag, mtime, made, title, stem, label }) {
+  const base = path.join(VERSIONS, "drops", hash), type = /\.3mf$/i.test(file) ? "3MF" : "STL";
+  const { picture = undefined, why, misses, box, colors = [], plates: sheets, slice } = made || { picture: "none" };
+  return { file, tag, drop: true, top: { dir: folder.dir, depth: 1 }, place: [folder.dir, `drop:${id}`], files: { ...(picture === "glb" && { glb: base + ".glb.br" }), ...(picture === "png" && { png: base + ".png" }) },
+    info: { id, stem, title, label, kind: "main", order: 999, key: `drop/${id}`, source: "自己放的檔案", file: rel, mtime, hash, type, slices: picture && slice ? [slice] : [], ...(picture && { picture, colors }), ...(!made && { busy: true }), why, misses, box, sheets } };
+}
 const entryOf = (hit) => Object.keys(bin.entries).find((id) => holds(bin.entries[id], hit)) || null;
 let index = new Map(), keeping = Promise.resolve(), scanning = null, scannedAt = 0, following = null;
 // `now`: a scan that begins after this moment, for someone who has just written a file.
@@ -408,6 +394,12 @@ function scan(now = false) {
         await attachSlices(files.filter((f) => /\.gcode\.3mf$/i.test(f) && groupOf(f) === group), models);
       }
     }
+    if (drops) {
+      await drops.look(now);
+      dropCode = drops.code;
+      for (const f of drops.list()) next.set(f.id, dropHit(f));
+      allDesigns.push(...drops.designs); unread.push(...drops.unread);
+    }
     // Same part in several places: identical files collapse to one, and only the
     // newest version stays in the main list; the rest are filed as old.
     // What the owner deleted is left out before that, so it changes nothing for the others.
@@ -422,7 +414,7 @@ function scan(now = false) {
         if (copyOf(had.first, hit)) had.first.info.copies = (had.first.info.copies || 0) + 1;
       }
     }
-    for (const [dir, scads] of designs) await attachTunes([...next.values()].filter((h) => h.file.startsWith(dir + path.sep)), scads, dir).catch((e) => console.error("tune", e.message));
+    for (const [dir, scads] of designs) await attachTunes([...next.values()].filter((h) => !h.drop && h.file.startsWith(dir + path.sep)), scads, dir).catch((e) => console.error("tune", e.message));
     keeping = keeping.then(() => keepVersions(found)).catch((e) => console.error("versions", e.message));
     if (!QUICK) await keeping; // a stranger's folder may be big, and copies of it can wait
     for (const { info } of next.values()) {
@@ -438,11 +430,12 @@ function scan(now = false) {
 // ---- deleting and putting back (trash.mjs has the rules) ----
 // A model with everything that is known about it, for finding what belongs to it. `hits`: its files on the page or in the bin.
 async function unitOf(hits, copy = false) {
-  const [{ info }] = hits, stl = hits.filter((h) => h.file), plans = stl.length ? JSON.parse(await readFile(TUNE, "utf8")) : [], unit = { name: info.label, stem: info.stem, copy, projects: [], own: [], slices: [], tune: [], versions: [], declared: [] };
+  const [{ info }] = hits, stl = hits.filter((h) => h.file), plans = stl.length ? JSON.parse(await readFile(TUNE, "utf8")) : [], unit = { name: info.label, stem: info.stem, copy, alone: Boolean(hits[0].drop), projects: [], own: [], slices: [], tune: [], versions: [], declared: [] };
   const declare = (list) => { for (const p of [list ?? []].flat()) if (typeof p === "string" && p) unit.declared.push(...[path.isAbsolute(p) ? p : ROOTS.map((r) => path.resolve(r.dir, p)).find((f) => existsSync(f)) || path.resolve(ROOTS[0].dir, p)].map((f) => path.join(real(path.dirname(f)), path.basename(f)))); };
   const registered = (name) => { if (name && Object.hasOwn(trashSources, name)) declare(trashSources[name]); };
-  for (const { file, top: root, place, info: { slices: cut, stem } } of stl) {
+  for (const { file, drop, top: root, place, info: { slices: cut, stem } } of stl) {
     unit.own.push(path.join(real(root.dir), path.relative(root.dir, file)));
+    if (drop) continue; // a file by itself: nothing else in its folder belongs to it
     for (const x of cut) unit.slices.push(real(slices.get(x.id)));
     const parts = path.relative(root.dir, file).split(path.sep), dir = parts.length > 1 && path.join(real(root.dir), ...parts.slice(0, Math.min(root.depth, parts.length - 1)));
     registered(place[1]);
@@ -474,8 +467,8 @@ function otherUnits(hits) {
   return Promise.all([...groups.values()].map((g) => unitOf(g, oldCopy(g[0]))));
 }
 function finder() {
-  const roots = [...new Set(ROOTS.map((r) => real(r.dir)))], some = (list) => list.filter(Boolean).map(real);
-  const found = new Finder({ roots, home: real(homedir()), stores: some([PRINTS, VERSIONS, MESHES, LUMINA?.output]), folders: some([trashFolders].flat().filter((f) => typeof f === "string" && path.isAbsolute(f))),
+  const mine = DROPS.map((d) => real(d.dir)), roots = [...new Set([...ROOTS.map((r) => real(r.dir)), ...mine])], some = (list) => list.filter(Boolean).map(real);
+  const found = new Finder({ roots, drops: mine, skipInDrops: new Set(skip), home: real(homedir()), stores: some([PRINTS, VERSIONS, MESHES, LUMINA?.output]), folders: some([trashFolders].flat().filter((f) => typeof f === "string" && path.isAbsolute(f))),
     never: some([homedir(), path.join(PUBLIC, ".."), path.dirname(BIN), LUMINA?.library, LUMINA?.cache]), skip: SKIP, scads: designFiles });
   found.unread.push(...unread);
   return found;
@@ -494,6 +487,8 @@ async function planFor(hit) {
 }
 // Short names for the owner: from the folder of projects on.
 function shortName(p) {
+  const drop = DROPS.find((d) => p.startsWith(real(d.dir) + path.sep));
+  if (drop) return path.join(drop.name, path.relative(real(drop.dir), p));
   const root = ROOTS.map((r) => real(r.dir)).filter((r) => p.startsWith(r + path.sep)).sort((a, b) => b.length - a.length)[0];
   return root ? path.relative(root, p) : p.startsWith(real(VERSIONS) + path.sep) ? path.basename(p) : p;
 }
@@ -630,7 +625,7 @@ async function asset(name) {
   }
   return assets.made[name];
 }
-const attachment = (name) => `attachment; filename*=UTF-8''${encodeURIComponent(name)}`;
+const attachment = (name) => `attachment; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`;
 
 async function readBody(req, limit = 20000) {
   let body = "";
@@ -766,10 +761,16 @@ export const server = http.createServer(async (req, res) => {
     if (req.method !== "GET" && req.method !== "HEAD") return send(405, "text/plain", "not allowed");
     if (QUICK && url.pathname === "/api/running") return send(200, "text/plain", QUICK.id); // cli.mjs asks before it starts another one
     if (url.pathname === "/api/models") {
-      await scan(url.searchParams.has("now"));
+      const now = url.searchParams.get("now"); // "seen": the page saw a change in the drop folders, and does not wait for the rest
+      if (drops && now !== null && now !== "seen") await drops.quiet(4000);
+      await scan(now !== null);
       const list = [...index.values(), ...pictures.values()].map((hit) => { const { hash, key, ...m } = hit.info; return { ...m, plates: platesOf(hit), v: versionOf(hit), log: logOf(hit) }; }).sort((a, b) => a.order - b.order || b.mtime - a.mtime);
-      const body = JSON.stringify({ models: list, layouts: layoutList(), deleted: binList(), gone: bin.gone, binProblem, trashDays: DAYS || undefined, english: await english(), ...(QUICK && { absent: ABSENT }) });
+      const body = JSON.stringify({ models: list, layouts: layoutList(), deleted: binList(), gone: bin.gone, binProblem, trashDays: DAYS || undefined, ...(drops && { drop: { ...drops.about(), code: dropCode } }), english: await english(), ...(QUICK && { absent: ABSENT }) });
       return await sendCached(req, res, "application/json", "models", body, async () => body);
+    }
+    if (drops && url.pathname === "/api/drops") { // the page asks this again and again, so it looks at nothing else
+      await drops.look();
+      return send(200, "application/json", JSON.stringify({ code: drops.code, busy: drops.pending }));
     }
     if (url.pathname === "/api/deleted/plan") {
       const plan = await showPlan(url.searchParams.get("id") || "");
@@ -792,17 +793,23 @@ export const server = http.createServer(async (req, res) => {
       const hit = index.get(m[1]);
       const s = hit && await stat(hit.file).catch(() => null);
       if (!s) return send(404, "text/plain", "not found");
-      res.writeHead(200, { "content-type": "model/stl", "content-length": s.size, "content-disposition": attachment(path.basename(hit.file)) });
+      if (hit.tag && hit.tag !== `${s.size}:${s.mtimeMs}`) return send(503, "text/plain; charset=utf-8", "檔案正在更新，請稍後再試");
+      res.writeHead(200, { "content-type": hit.info.type === "3MF" ? "model/3mf" : "model/stl", "content-length": s.size, "content-disposition": attachment(path.basename(hit.file)) });
       return createReadStream(hit.file).on("error", () => res.destroy()).pipe(res);
     }
     const [, pictureId, part] = url.pathname.match(/^\/api\/picture\/([0-9a-f]{16})\.(glb|png|print|gcode)$/) || [];
     if (pictureId) {
       if (!pictures.has(pictureId)) await scan();
-      const hit = pictures.get(pictureId), file = hit?.files[part];
+      const hit = pictures.get(pictureId) || index.get(pictureId), file = hit?.files?.[part];
       const s = file && await stat(file).catch(() => null);
       if (!s) return send(404, "text/plain", "not found");
       if (part === "glb" || part === "png") {
         if (url.searchParams.get("v") === versionOf(hit)) res.setHeader("cache-control", FOREVER);
+        if (hit.drop) { // may be big, so it is packed already, and not kept in memory
+          const plain = part === "glb" && encodingFor(req) !== "br", body = createReadStream(file).on("error", () => res.destroy());
+          res.writeHead(200, { "content-type": part === "glb" ? "model/gltf-binary" : "image/png", vary: "accept-encoding", ...(!plain && { "content-length": s.size }), ...(part === "glb" && !plain && { "content-encoding": "br" }) });
+          return (plain ? body.pipe(createBrotliDecompress()).on("error", () => res.destroy()) : body).pipe(res);
+        }
         return await sendCached(req, res, part === "glb" ? "model/gltf-binary" : "image/png", file, `${s.size}:${s.mtimeMs}`, () => readFile(file));
       }
       res.writeHead(200, { "content-type": "application/octet-stream", "content-length": s.size, "content-disposition": attachment(part === "gcode" ? hit.name.replace(/\.3mf$/, ".gcode.3mf") : hit.name) });
