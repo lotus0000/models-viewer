@@ -231,10 +231,10 @@ function solid(geometry, userData) {
 }
 // Lumina's colour preview (GLB: metres, Y up) as parts in mm, Z up. Only what Lumina writes is supported.
 async function loadPicture(m) {
-  const r = await fetch(`/api/picture/${m.id}.${m.picture}?v=${m.v}&at=${m.mtime}`);
+  const r = await fetch(`/api/picture/${m.id}.${m.picture}?v=${m.v}&at=${stampOf(m)}`);
   if (!r.ok) throw new Error(r.status === 404 ? t("檔案已不存在，請重新整理") : t("伺服器錯誤 {n}", { n: r.status }));
-  const texture = async (blob) => {
-    const t = new THREE.Texture(await createImageBitmap(blob));
+  const texture = async (blob, how) => {
+    const t = new THREE.Texture(await createImageBitmap(blob, how));
     t.colorSpace = THREE.SRGBColorSpace;
     t.flipY = false;
     t.anisotropy = 8;
@@ -242,10 +242,10 @@ async function loadPicture(m) {
     return t;
   };
   if (m.picture === "png") { // no 3D preview: show the picture as a flat card
-    const map = await texture(await r.blob()), w = m.size?.width || 60, g = new THREE.PlaneGeometry(w, (w * map.image.height) / map.image.width);
+    const map = await texture(await r.blob(), { premultiplyAlpha: "none" }), w = m.size?.width || 60, g = new THREE.PlaneGeometry(w, (w * map.image.height) / map.image.width);
     const uv = g.attributes.uv;
     for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i));
-    return [{ geometry: g.toNonIndexed(), map }];
+    return [{ geometry: g.toNonIndexed(), map, clear: true }];
   }
   const buffer = await r.arrayBuffer(), view = new DataView(buffer);
   if (view.getUint32(0, true) !== 0x46546c67) throw new Error(t("預覽檔格式不對"));
@@ -280,9 +280,10 @@ async function build(m) {
   if (m.picture) {
     const group = new THREE.Group(), pieces = await loadPicture(m);
     group.userData.rig = pieces.rig;
-    for (const { geometry, map, part, link, color: own } of pieces) {
+    for (const { geometry, map, part, link, color: own, clear } of pieces) {
       const x = solid(geometry, { kind: 0, place: { ...ALONE[0], ...part?.extras }, part, link, model: m, fixed: own || "#ffffff" });
       if (map) x.material.map = map;
+      if (clear) x.material.transparent = true; // what the picture leaves open shows the backdrop
       group.add(x);
     }
     arrange(group, false);
@@ -882,6 +883,8 @@ const KINDS = { main: "", test: t("試印件"), old: t("舊版") };
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem("folders")) || {}; } catch { /* storage may be blocked; use defaults */ }
 
+// Changes when the same file is shown in another way: a new version of the page may make another picture of it.
+const stampOf = (m) => (m.made ? `${m.mtime}.${m.made}` : String(m.mtime));
 // Thumbnails are drawn here once, in white, and kept in this browser until the file changes.
 // CSS adds the chosen colour, so changing it needs no redraw.
 const thumbKey = (m) => "thumb:" + m.id, waiting = new Map();
@@ -902,7 +905,7 @@ function setThumb(tile, url) {
 function thumb(m) {
   const tile = el("i"), box = el("span", { className: m.picture ? "thumb own" : "thumb" }, tile);
   const [version, url] = (store.get(thumbKey(m)) || "").split("|");
-  if (url && version === String(m.mtime)) setThumb(tile, url); else watcher.observe(box);
+  if (url && version === stampOf(m)) setThumb(tile, url); else watcher.observe(box);
   return box;
 }
 async function drawThumbs() {
@@ -932,7 +935,7 @@ async function drawThumbs() {
       const url = r.domElement.toDataURL("image/webp", 0.85);
       set.remove(group);
       dispose(group);
-      store.set(thumbKey(m), `${m.mtime}|${url}`);
+      store.set(thumbKey(m), `${stampOf(m)}|${url}`);
       for (const b of list.querySelectorAll("button")) if (b.dataset.id === id) setThumb(b.querySelector(".thumb i"), url);
     } catch { /* no thumbnail; opening the model shows the reason */ }
   }

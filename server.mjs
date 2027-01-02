@@ -350,7 +350,7 @@ function dropHit({ file, folder, rel, id, hash, tag, sign, mtime, made, title, s
   const base = path.join(VERSIONS, "drops", hash), type = /\.3mf$/i.test(file) ? "3MF" : "STL";
   const { picture = undefined, why, misses, box, colors = [], plates: sheets, slice } = made || { picture: "none" };
   return { file, tag, sign, drop: true, top: { dir: folder.dir, depth: 1 }, place: [folder.dir, `drop:${id}`], files: { ...(picture === "glb" && { glb: base + ".glb.br" }), ...(picture === "png" && { png: base + ".png" }) },
-    info: { id, stem, title, label, kind: "main", order: 999, key: `drop/${id}`, source: "自己放的檔案", file: rel, mtime, hash, type, slices: picture && slice ? [slice] : [], ...(picture && { picture, colors }), ...(!made && { busy: true }), why, misses, box, sheets } };
+    info: { id, stem, title, label, kind: "main", order: 999, key: `drop/${id}`, source: "自己放的檔案", file: rel, mtime, hash, type, slices: picture && slice ? [slice] : [], ...(picture && { picture, colors, made: made?.made }), ...(!made && { busy: true }), why, misses, box, sheets } };
 }
 const entryOf = (hit) => Object.keys(bin.entries).find((id) => holds(bin.entries[id], hit)) || null;
 let index = new Map(), keeping = Promise.resolve(), scanning = null, scannedAt = 0, following = null;

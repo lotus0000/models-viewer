@@ -5,7 +5,8 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { findChrome, takePictures } from "../shot.mjs";
 import { openPage, startChrome } from "./browser.mjs";
-import { bambu, box, png, site, zip } from "./site.mjs";
+import { trimPng } from "../png.mjs";
+import { bambu, box, drawn, png, site, zip } from "./site.mjs";
 
 const skip = !existsSync(findChrome()) && "Chrome is not installed", PHONE = { width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }, WIDE = { width: 1280, height: 860 };
 let browser, s;
@@ -89,6 +90,43 @@ test("renamed in the folder, the open model stays open under its new name; delet
   await shot(p, "drop-wide-delete");
   await p.click("#remove .yes");
   await p.waitForFunction(() => ![...document.querySelectorAll("#list button")].some((b) => b.textContent.startsWith("after.3mf")) && !document.querySelector("#remove").open);
+  await p.close();
+});
+test("the picture in a file is shown without its empty sides, and what is transparent in it shows the backdrop", { skip }, async () => {
+  // a ring in a square, half transparent on its right, with nothing around it and nothing in its middle
+  const ring = (nothing) => drawn(256, 256, (x, y) => { const r = Math.hypot((x - 128) * 2, y - 128); return r < 100 && r > 40 ? [230, 120, 40, ...(nothing.length > 3 ? [x < 128 ? 255 : 128] : [])] : nothing; }, { type: nothing.length > 3 ? 6 : 2 });
+  const clear = ring([255, 255, 255, 0]), white = ring([255, 255, 255]);
+  await paste("圖/clear.3mf", bambu({ paint: "8", files: { "Metadata/plate_1.png": clear } }));
+  await paste("圖/white.3mf", bambu({ paint: "8", files: { "Metadata/plate_1.png": white } }));
+  const p = await visit(WIDE);
+  // Chrome reads the same pixels in it as in the one that was not cut
+  const unlike = await p.evaluate(async (a, b) => {
+    const [whole, cut] = await Promise.all([a, b].map(async (x) => { const i = await createImageBitmap(new Blob([Uint8Array.from(atob(x), (k) => k.charCodeAt(0))])), c = new OffscreenCanvas(i.width, i.height).getContext("2d"); c.drawImage(i, 0, 0); return c; }));
+    const { width: w, height: h } = cut.canvas, one = whole.getImageData((256 - w + 1) >> 1, (256 - h + 1) >> 1, w, h).data, two = cut.getImageData(0, 0, w, h).data;
+    return [w, h, one.filter((v, i) => v !== two[i]).length];
+  }, clear.toString("base64"), trimPng(clear).toString("base64"));
+  assert.deepEqual(unlike, [99, 199, 0]);
+  const seen = () => p.evaluate(async () => { // the colours along the middle of the view, from the left
+    const c = document.querySelector("canvas"), pen = new OffscreenCanvas(c.width, c.height).getContext("2d");
+    await new Promise((done) => requestAnimationFrame(() => { dispatchEvent(new Event("resize")); pen.drawImage(c, 0, 0); done(); }));
+    return [0.02, 0.5].map((x) => [...pen.getImageData(Math.round(c.width * x), c.height >> 1, 1, 1).data.slice(0, 3)]);
+  });
+  await choose(p, "clear.3mf", "手動塗");
+  const [side, middle] = await seen();
+  assert.deepEqual(middle, side); // the hole in the ring is the backdrop, not a grey or white patch
+  await shot(p, "drop-wide-clear");
+  await p.evaluate(() => { for (const d of document.querySelectorAll("#list details")) d.open = true; }); // only what is in view gets one
+  // the small picture in the list: its corner and its middle are open
+  const small = await (await p.waitForFunction(async () => {
+    const style = [...document.querySelectorAll("#list button")].find((b) => b.textContent.startsWith("clear.3mf")).querySelector(".thumb i").style.backgroundImage;
+    if (!style) return null;
+    const i = await createImageBitmap(new Blob([Uint8Array.from(atob(style.slice(5, -2).split(",")[1]), (k) => k.charCodeAt(0))])), c = new OffscreenCanvas(i.width, i.height).getContext("2d");
+    c.drawImage(i, 0, 0);
+    return [[2, 2], [i.width >> 1, i.height >> 1]].map(([x, y]) => c.getImageData(x, y, 1, 1).data[3]);
+  })).jsonValue();
+  assert.deepEqual(small, [0, 0]);
+  await choose(p, "white.3mf", "手動塗");
+  await shot(p, "drop-wide-white");
   await p.close();
 });
 test("on a phone, and in English", { skip }, async () => {

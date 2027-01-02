@@ -4,11 +4,12 @@
 import { readFile, rename, stat, writeFile } from "node:fs/promises";
 import { brotliCompressSync, constants } from "node:zlib";
 import { pack, wholeStl } from "./mesh.mjs";
+import { trimPng } from "./png.mjs";
 import { sliceFacts } from "./slices.mjs";
 import { openZip } from "./zip.mjs";
 
 /** Goes up when the same file would give something else than before. */
-export const MADE = 1;
+export const MADE = 2;
 // file: bytes on the disk. unpacked: bytes of all model parts together. triangles, points: after every copy is placed. copies: parts that are placed.
 export const LIMITS = { file: 5e8, unpacked: 8e8, triangles: 3e6, points: 9e6, copies: 20000, colours: 64 };
 /** It cannot be drawn. The message says why, in the words of the page. */
@@ -259,14 +260,14 @@ function glbOf(shapes) {
   more.writeUInt32LE(at, 0); more.writeUInt32LE(0x004e4942, 4);
   return Buffer.concat([head, text, more, ...bodies]);
 }
-// The picture of the first plate, or the one that the file has of itself. Only a PNG of a sensible size.
+// The picture of the first plate, or the one that the file has of itself. Only a PNG of a sensible size, and without its empty margins.
 async function pictureIn(zip, settings) {
   const number = (name) => Number(name.match(/^Metadata\/plate_(\d{1,4})\.png$/i)?.[1] ?? NaN);
   const plates = zip.names.filter((n) => number(n) >= 0).sort((a, b) => number(a) - number(b));
   const own = (await relations(zip).catch(() => [])).filter(([type]) => type.endsWith("/thumbnail")).map(([, name]) => name);
   for (const name of [...(settings?.pictures || []).map(partName), ...plates, ...own, "Metadata/thumbnail.png"]) {
     const b = name && zip.has(name) && await zip.read(name).catch(() => null);
-    if (b && b.length > 24 && b.readUInt32BE(0) === 0x89504e47 && b.readUInt32BE(16) * b.readUInt32BE(20) <= 4e7 && b.readUInt32BE(16) && b.readUInt32BE(20)) return b;
+    if (b && b.length > 24 && b.readUInt32BE(0) === 0x89504e47 && b.readUInt32BE(16) * b.readUInt32BE(20) <= 4e7 && b.readUInt32BE(16) && b.readUInt32BE(20)) return trimPng(b);
   }
   return null;
 }

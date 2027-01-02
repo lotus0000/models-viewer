@@ -79,13 +79,17 @@ export const sliced = (claim, plates = ['<metadata key="prediction" value="3600"
   "Metadata/slice_info.config": `<config>${plates.map((p) => `<plate>${p}</plate>`).join("")}</config>`,
   "Metadata/project_settings.config": JSON.stringify({ wall_loops: "3", bottom_shell_layers: "4", layer_height: "0.2", enable_support: "0", filament_type: ["PLA"], curr_bed_type: "Textured PEI Plate", printer_model: "Printer" }),
 }, claim);
-// A picture of one colour.
-export function png(w = 64, h = 48, rgb = [200, 60, 60]) {
+// A picture from `pixel(x, y)`, which gives the bytes of a pixel. `filter(y)`: the PNG filter of a row, of which 0, 1 and 2 are written here.
+// `more`: chunks before the pixels.
+export function drawn(w, h, pixel, { type = 2, bits = 8, interlaced = 0, filter = () => 0, more = {} } = {}) {
   const part = (name, data) => { const b = Buffer.alloc(12 + data.length); b.writeUInt32BE(data.length, 0); b.write(name, 4, "latin1"); data.copy(b, 8); b.writeUInt32BE(crc32(b.subarray(4, 8 + data.length)), 8 + data.length); return b; };
-  const head = Buffer.alloc(13); head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 2;
-  const row = Buffer.concat([Buffer.from([0]), Buffer.concat(Array(w).fill(Buffer.from(rgb)))]);
-  return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), part("IHDR", head), part("IDAT", deflateSync(Buffer.concat(Array(h).fill(row)))), part("IEND", Buffer.alloc(0))]);
+  const head = Buffer.alloc(13); head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head[8] = bits; head[9] = type; head[12] = interlaced;
+  const rows = Array.from({ length: h }, (_, y) => Buffer.from(Array.from({ length: w }, (_, x) => pixel(x, y)).flat())), n = rows[0].length / w;
+  const lines = rows.map((row, y) => Buffer.from([filter(y), ...row.map((v, i) => v - (filter(y) === 1 ? row[i - n] || 0 : filter(y) === 2 ? rows[y - 1]?.[i] || 0 : 0))]));
+  return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), part("IHDR", head), ...Object.entries(more).map(([name, data]) => part(name, Buffer.from(data))), part("IDAT", deflateSync(Buffer.concat(lines))), part("IEND", Buffer.alloc(0))]);
 }
+// A picture of one colour.
+export const png = (w = 64, h = 48, rgb = [200, 60, 60]) => drawn(w, h, () => rgb);
 // The <mesh> of a box, like `box`. `triangle(i)`: more attributes for a triangle.
 export function boxMesh(w, d, h, triangle = () => "") {
   const c = [[0, 0, 0], [w, 0, 0], [w, d, 0], [0, d, 0], [0, 0, h], [w, 0, h], [w, d, h], [0, d, h]];

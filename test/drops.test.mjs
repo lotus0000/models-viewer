@@ -6,12 +6,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { deflateRawSync } from "node:zlib";
-import { LIMITS, read3mf, readStl } from "../convert.mjs";
+import { LIMITS, MADE, read3mf, readStl } from "../convert.mjs";
 import { followers, foldersOf } from "../drops.mjs";
 import { takePictures } from "../shot.mjs";
 import { serve } from "../serve.mjs";
 import { LIMIT } from "./browser.mjs";
-import { bambu, box, boxMesh, COLOURS, plain3mf, png, RELS, sliced, zip } from "./site.mjs";
+import { bambu, box, boxMesh, COLOURS, drawn, plain3mf, png, RELS, sliced, zip } from "./site.mjs";
 
 const TEMP = realpathSync(tmpdir()), made = [], started = [], NAME = "3D 模型";
 let dir, s;
@@ -226,6 +226,20 @@ test("one bad file is named with its reason and stops nothing", async () => {
   await ready(4);
   for (const end = Date.now() + LIMIT; readdirSync(at("versions/drops")).some((f) => /glb|png/.test(f)) && Date.now() < end;) await page("?now=seen"); // results go with their files
   assert.equal(readdirSync(at("versions/drops")).some((f) => /glb|png/.test(f)), false);
+});
+test("a picture that an older version made is made again without its margins, and the page is told that it is another one", async () => {
+  const square = drawn(64, 64, (x, y) => (x >= 22 && x < 42 ? [200, 60, 60] : [255, 255, 255])), get = async (m) => Buffer.from(await (await fetch(`${s.url}/api/picture/${m.id}.png`)).arrayBuffer());
+  paste("one.3mf", bambu({ paint: "4", files: { "Metadata/plate_1.png": square } }));
+  await open();
+  const [first] = (await ready(1)).models, cut = await get(first);
+  assert.deepEqual([first.made, cut.readUInt32BE(16), cut.readUInt32BE(20)], [MADE, 20, 64]);
+  await s.stop();
+  const [facts] = readdirSync(at("versions/drops")).filter((f) => f.endsWith(".json")).map((f) => at("versions/drops/" + f));
+  writeFileSync(facts, JSON.stringify({ ...JSON.parse(readFileSync(facts)), made: MADE - 1 })); writeFileSync(facts.replace(/json$/, "png"), square);
+  await open();
+  const [second] = (await ready(1)).models;
+  assert.deepEqual([second.id, second.made], [first.id, MADE]);
+  assert.ok((await get(second)).equals(cut));
 });
 test("the same content twice is two models, and a copy of a project's file is one too", async () => {
   paste("one.stl", box(5, 5, 5)); paste("two.stl", box(5, 5, 5)); paste("sub/one.stl", box(5, 5, 5)); put("projects/demo/one.stl", box(5, 5, 5));
