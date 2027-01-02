@@ -77,7 +77,7 @@ Started this way, the page opens in Traditional Chinese. The settings button bes
 
 ## Deleting a model
 
-- 「刪除這個模型」 (delete this model) is at the bottom of a model's details. The model then leaves the list, and 「回收區」 (recycle bin) under the list puts it back. Tasks, marks, print records and earlier versions are kept, and are there again when the model is put back.
+- 「刪除」 (delete) is the last of the tools under the model, in red; on a phone it is a bin icon. The same button is at the bottom of the details. It asks first. The model then leaves the list, and 「回收區」 (recycle bin) under the list, which is always there, puts it back. Tasks, marks, print records and earlier versions are kept, and are there again when the model is put back.
 - The bin is `deleted.json`, beside `tasks.jsonl`. It remembers where a model is (project folder and path) and not its content, so a model stays deleted after it is exported again. A model with the same name in another folder is not affected. The same file in another worktree of the project counts as the same model.
 - Deleting an assembly only hides the assembly; its parts stay. Deleting a part leaves it out of its assemblies.
 - **By default no file is ever deleted.** `trashDays` in `config.json` turns that on: with `"trashDays": 3` the files are deleted for good after 3 days in the bin. Anything that is not a number above 0 means never. The server checks at its start and every hour, and writes a line to its log for each deleted file.

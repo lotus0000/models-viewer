@@ -767,6 +767,7 @@ async function open(m) {
   const mine = ++token;
   current = m.id;
   openModel = m;
+  nameRemove(m);
   notice.hidden = true;
   setScope(m.parts ? { title: m.title } : m);
   history.replaceState(null, "", "#" + m.id);
@@ -1144,10 +1145,14 @@ printsBox.onclose = () => { printsOf = null; };
 
 // Deleting. The model goes into the recycle bin; with `trashDays` on the server its files are deleted some days later, and then the
 // server makes the list of what goes. The owner sees that list first.
-const removeBox = $("#remove"), binBox = $("#bin"), binBtn = $("#binbtn");
+const removeBox = $("#remove"), binBox = $("#bin"), binBtn = $("#binbtn"), removeBtn = $("#removebtn");
 const sizeOf = (n) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : n < 1e9 ? `${(n / 1e6).toFixed(1)} MB` : `${(n / 1e9).toFixed(1)} GB`);
 const fullName = (x) => [said(x.title), x.series, x.kind === "assembly" ? t("組裝圖") : said(x.label)].filter(Boolean).join("｜");
-const removeButton = (m) => el("button", { type: "button", className: "remove", textContent: m.parts ? t("刪除這張組裝圖") : t("刪除這個模型"), onclick: (e) => askRemove(m, e.target) });
+const removeWords = (m) => (m.parts ? t("刪除這張組裝圖") : t("刪除這個模型"));
+// Two ways to the same question: in the details, and in the tools under the model, which are there when the details are closed or there are none.
+removeBtn.onclick = () => { if (openModel) askRemove(openModel, removeBtn); };
+function nameRemove(m) { removeBtn.hidden = !m; if (m) { removeBtn.title = removeWords(m); removeBtn.setAttribute("aria-label", removeWords(m)); } }
+const removeButton = (m) => el("button", { type: "button", className: "remove", textContent: removeWords(m), onclick: (e) => askRemove(m, e.target) });
 function askText(m) {
   const name = `${said(m.title)}｜${[m.series, said(m.label)].filter(Boolean).join(" ")}${m.kind === "old" ? `（${KINDS.old}）` : ""}`;
   return [t("把「{name}」移到回收區？", { name }), m.copies ? t("{n} 個舊版會一起移過去。", { n: m.copies }) : ""].filter(Boolean);
@@ -1201,6 +1206,7 @@ async function remove(m, code) {
 function clearPage() { // nothing is left to show
   token++;
   current = openModel = null;
+  nameRemove(null);
   if (marking) setMarking(false);
   if (measuring) setMeasuring(false);
   put(null);
@@ -1223,7 +1229,7 @@ const left = (until) => {
   return hours <= 0 ? t("時間到了，檔案即將永久刪除") : d ? t("{d} 天 {h} 小時後永久刪除檔案", { d, h }) : t("{h} 小時後永久刪除檔案", { h });
 };
 function showBin() {
-  binBtn.hidden = !binned.length && !binProblem;
+  binBtn.hidden = false; // also when it is empty, to show that there is one
   binBtn.textContent = t("回收區（{n}）", { n: binned.length });
   if (!binBox.open) return;
   const out = el("output", { textContent: said(binProblem) });
@@ -1236,7 +1242,7 @@ function showBin() {
     return el("article", {}, el("div", {}, el("span", {}, el("strong", { textContent: fullName(x) + (x.kind === "copy" ? `（${KINDS.old}）` : "") }), ...(x.file ? [line(`${said(x.source)} · ${x.file}`)] : []), line(t("{time} 刪除", { time: when(x.at) })),
       ...(x.copies ? [line(t("連同 {n} 個舊版", { n: x.copies }))] : []), ...(x.until && !x.note ? [line(left(x.until), "warn")] : []), ...(x.note ? [line(said(x.note), "warn")] : []), ...(x.missing ? [line(t("檔案目前不在原來的地方"), "warn")] : [])), back));
   });
-  binBox.replaceChildren(el("header", {}, el("strong", { textContent: t("回收區") }), el("button", { type: "button", textContent: t("關閉"), onclick: () => binBox.close() })), out, ...(rows.length ? rows : [el("p", { textContent: t("回收區是空的") })]));
+  binBox.replaceChildren(el("header", {}, el("strong", { textContent: t("回收區") }), el("button", { type: "button", textContent: t("關閉"), onclick: () => binBox.close() })), out, ...(rows.length ? rows : [el("p", { textContent: [t("回收區是空的。刪除的模型會先放在這裡，可以放回。"), trashDays ? t("放了 {n} 天後，檔案才會永久刪除。", { n: trashDays }) : ""].join("\n").trim() })]));
 }
 binBtn.onclick = () => { binBox.showModal(); showBin(); };
 // A task about models that are all deleted: "bin" or "gone". The same name may still be on the page.
@@ -1520,6 +1526,8 @@ clearPoints();
 q.oninput = render;
 
 const notice = $("#notice");
+// On a phone the tools may need a second row, and the details then leave room for it.
+new ResizeObserver(() => document.body.style.setProperty("--bar", `${$("#bar").offsetHeight}px`)).observe($("#bar"));
 function say(text, label, act) { notice.replaceChildren(text, ...(label ? [el("button", { textContent: label, onclick: act })] : [])); notice.hidden = false; }
 let lastModels = "";
 async function loadModels() {

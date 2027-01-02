@@ -6,7 +6,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { findChrome } from "../shot.mjs";
 import { openPage, startChrome } from "./browser.mjs";
-import { site } from "./site.mjs";
+import { box, site } from "./site.mjs";
 
 const skip = !existsSync(findChrome()) && "Chrome is not installed", PHONE = { width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }, WIDE = { width: 1280, height: 860 };
 let browser, plain, timed;
@@ -40,7 +40,7 @@ const deleted = (p, n, name) => p.waitForFunction((k, t) => document.querySelect
 
 test("a model is deleted after one question, and the notice puts it back", { skip }, async () => {
   const file = path.join(plain.dir, "projects/demo/base.stl"), body = await readFile(file), p = await visit(plain, WIDE);
-  assert.equal(await p.$eval("#binbtn", (b) => b.hidden), true);
+  assert.equal(await p.$eval("#binbtn", (b) => b.hidden ? "" : b.textContent), "回收區（0）");
   assert.equal(await p.$("#list .remove"), null); // only in the details
   await choose(p, "base");
   p.answer = false;
@@ -59,7 +59,7 @@ test("a model is deleted after one question, and the notice puts it back", { ski
   await press(p, "#notice button", "放回");
   await listed(p, 4);
   await p.waitForFunction(() => document.querySelector("#info").textContent.includes("base.stl"));
-  assert.equal(await p.$eval("#binbtn", (b) => b.hidden), true);
+  assert.equal(await p.$eval("#binbtn", (b) => b.hidden ? "" : b.textContent), "回收區（0）");
   assert.ok((await readFile(file)).equals(body));
 });
 test("the assembly goes without its parts, says which part was deleted, and the bin has everything", { skip }, async () => {
@@ -77,7 +77,7 @@ test("the assembly goes without its parts, says which part was deleted, and the 
   assert.doesNotMatch(await p.$eval("#bin", (b) => b.textContent), /永久/);
   await shot(p, "wide-2-bin-without-days");
   for (const left of [1, 0]) { await p.click("#bin article button"); await p.waitForFunction((n) => document.querySelectorAll("#bin article").length === n, {}, left); }
-  assert.match(await p.$eval("#bin", (b) => b.textContent), /回收區是空的/);
+  assert.match(await p.$eval("#bin", (b) => b.textContent), /回收區是空的。刪除的模型會先放在這裡，可以放回。$/);
   await listed(p, 4);
 });
 test("with days to keep, the whole list is shown first, and the bin shows the time left", { skip }, async () => {
@@ -174,5 +174,54 @@ test("the last model can be deleted too", { skip }, async () => {
   await p.tap("#binbtn");
   await p.tap("#bin article button");
   await p.waitForFunction(() => document.querySelector("#info summary"));
+});
+test("the tools under the model delete every kind of model, with the details closed", { skip }, async () => {
+  const s = await site((dir) => ({ roots: [{ label: "專案", dir: path.join(dir, "projects"), depth: 1 }, { label: "工作區", dir: path.join(dir, "trees"), depth: 2 }] }));
+  try {
+    const print = (c, more, files) => Promise.all([s.put(`versions/prints/${c.repeat(64)}.3mf`, "x" + c), s.put(`versions/prints/${c.repeat(64)}.json`, JSON.stringify({ name: c + ".3mf", at: 1, title: "手辦", source: "Maker", colors: ["#ff0000"], ...more })), ...files.map(([ext, body]) => s.put(`versions/prints/${c.repeat(64)}.${ext}`, body))]);
+    await print("d", { title: "彩色", label: "pretty" }, [["png", Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64")]]);
+    await print("e", { figure: true, label: "broken figure" }, [["glb", "not a model"]]);
+    await s.put("trees/demo/w/lid.stl", box(30, 30, 3), 500); // an older copy of the lid
+    await s.models();
+    const p = await visit(s, WIDE);
+    await p.evaluate(() => { document.querySelector("#info details").open = false; document.querySelectorAll("#list details").forEach((d) => { d.open = true; }); });
+    let left = (await names(p)).length;
+    assert.equal(left, 7);
+    const old = (await s.models()).models.find((m) => m.kind === "old");
+    // An older copy, an STL, a picture of a colour print, a figure that does not open, and an assembly.
+    for (const [name, id] of [[old.label, old.id], ["block"], ["pretty"], ["broken figure"], ["組裝圖"]]) {
+      await p.evaluate((n, i) => [...document.querySelectorAll("#list button")].find((b) => (i ? b.dataset.id === i : b.innerText.startsWith(n))).click(), name, id);
+      await p.waitForFunction((n) => !document.querySelector("#info").classList.contains("busy") && document.querySelector("#info").textContent.includes(n) && !document.querySelector("#info").textContent.includes("載入 "), {}, name);
+      if (name === "broken figure") assert.match(await p.$eval("#info", (e) => e.textContent), /打不開/); else assert.equal(await p.$eval("#info details", (d) => d.open), false);
+      const button = await p.$eval("#removebtn", (b) => { const r = b.getBoundingClientRect(), top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return { seen: b.contains(top), last: b === document.querySelector("#bar").lastElementChild, words: b.innerText.trim(), label: b.getAttribute("aria-label") }; });
+      assert.deepEqual({ ...button, label: "" }, { seen: true, last: true, words: "刪除", label: "" }, name);
+      assert.equal(button.label, name === "組裝圖" ? "刪除這張組裝圖" : "刪除這個模型");
+      await p.click("#removebtn");
+      left--;
+      await deleted(p, left, name);
+    }
+    assert.match(p.asked.at(-1), /零件會留著/);
+    assert.equal(p.sent, 5);
+  } finally { await s.close(); }
+});
+test("the tools fit on a small phone, also with every button, in both languages", { skip }, async () => {
+  for (const lang of ["zh", "en"]) for (const width of [360, 430]) {
+    const p = await visit(plain, { ...PHONE, width, height: 780 }, { lang });
+    const look = () => p.evaluate(() => {
+      const bar = document.querySelector("#bar"), box = bar.getBoundingClientRect(), all = [...bar.children].filter((b) => !b.hidden && getComputedStyle(b).display !== "none").map((b) => b.getBoundingClientRect());
+      return { inside: all.every((r) => r.left >= box.left && r.right <= box.right && r.top >= box.top && r.bottom <= box.bottom) && box.left >= 0 && box.right <= innerWidth && bar.scrollWidth <= bar.clientWidth,
+        clear: document.querySelector("#info").getBoundingClientRect().bottom <= box.top, label: document.querySelector("#removebtn").getAttribute("aria-label"), words: document.querySelector("#removebtn").innerText.trim() };
+    });
+    await p.evaluate(() => { document.querySelector("#info details").open = true; });
+    const stl = await look();
+    assert.deepEqual(stl, { inside: true, clear: true, label: lang === "en" ? "Delete this model" : "刪除這個模型", words: "" }, `${lang} ${width}`); // one row or two: that is up to the letters of the system
+    await shot(p, `phone-${width}-${lang}-stl`);
+    // More than any model has: a figure with joints has no colours to choose.
+    await p.evaluate((words) => { for (const b of document.querySelectorAll("#bar button")) b.hidden = false; document.querySelector("#pose").textContent = words[0]; document.querySelector("#mark").textContent = words[1]; const s = document.createElement("div"); s.style.height = "900px"; document.querySelector("#info .body").append(s); }, lang === "en" ? ["Pose: custom", "Mark (12)"] : ["姿勢：自訂", "標記（12）"]);
+    await p.waitForFunction(() => document.querySelector("#info").getBoundingClientRect().bottom <= document.querySelector("#bar").getBoundingClientRect().top);
+    assert.equal((await look()).inside, true, `${lang} ${width}, every button`);
+    await shot(p, `phone-${width}-${lang}-every-button`);
+    await p.close();
+  }
 });
 test("the page reported no errors", { skip }, () => assert.deepEqual(problems, []));

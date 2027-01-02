@@ -17,7 +17,7 @@ npx models-viewer --demo          # an example project: a phone stand
 npx models-viewer ~/my-models     # the STL files in a folder
 ```
 
-Your model files are only read, also when you delete a model on the page: that hides it, and the recycle bin puts it back. Tasks, marks, earlier versions and print records go into your system's app data folder, and the program prints where that is. The example is copied there first, so change it as you like.
+Your model files are only read, also when you delete a model with the red button under it: that hides it, and the recycle bin puts it back. Tasks, marks, earlier versions and print records go into your system's app data folder, and the program prints where that is. The example is copied there first, so change it as you like.
 
 You can view models without any other program. Some features need one:
 

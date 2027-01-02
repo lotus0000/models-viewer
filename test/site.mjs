@@ -11,6 +11,7 @@ export function box(w, d, h, place = (p) => p) {
   const f = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [2, 3, 7], [2, 7, 6], [0, 4, 7], [0, 7, 3], [1, 2, 6], [1, 6, 5]];
   return `solid box\n${f.map((t) => `facet normal 0 0 0\nouter loop\n${t.map((i) => `vertex ${c[i].join(" ")}\n`).join("")}endloop\nendfacet\n`).join("")}endsolid box\n`;
 }
+// `more`: settings to add, or a function that makes them from the folder.
 export async function site(more = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), "models-viewer-test-"));
   const put = async (rel, body, age = 60) => {
@@ -19,7 +20,7 @@ export async function site(more = {}) {
     await writeFile(f, body);
     await utimes(f, t, t);
   };
-  await put("config.json", JSON.stringify({ roots: [{ label: "專案", dir: path.join(dir, "projects"), depth: 1 }], hosts: [], skip: ["left out"], openscad: process.env.MODELS_OPENSCAD || "/opt/homebrew/bin/openscad", ...more }));
+  await put("config.json", JSON.stringify({ roots: [{ label: "專案", dir: path.join(dir, "projects"), depth: 1 }], hosts: [], skip: ["left out"], openscad: process.env.MODELS_OPENSCAD || "/opt/homebrew/bin/openscad", ...(typeof more === "function" ? more(dir) : more) }));
   await put("projects/demo/base.stl", box(40, 30, 5));
   await put("projects/demo/lid.stl", box(40, 30, 3, ([x, y, z]) => [x + 1, 2 - z, y + 3]), 90);
   await put("projects/demo/design.scad", design(5));
